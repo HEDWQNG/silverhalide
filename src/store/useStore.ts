@@ -1,0 +1,260 @@
+import { create } from 'zustand'
+import { FILM_135, SQUARE_LINE_MAX, SQUARE_MARGIN_MAX, getTemplate } from '../templates/presets'
+import type { OrientationMode } from '../templates/types'
+import { cropRatio, orientTemplate, resolveOrientation } from '../templates/geometry'
+import { defaultCrop, type NormRect } from '../lib/crop'
+import { decodeSize, isHeic, isImageFile, releasePreviewImage } from '../lib/image'
+import { uniformValue } from './uniform'
+
+/** 方形边框滑块每图覆盖值（占画布边长百分比） */
+export interface SquareSettings {
+  marginPct: number
+  linePct: number
+}
+
+export interface ImageItem {
+  id: string
+  file: File
+  /** objectURL，用于缩略图/裁剪器/预览 */
+  url: string
+  name: string
+  width: number
+  height: number
+  /** unsupported = HEIC 等不支持格式 */
+  status: 'ready' | 'unsupported'
+  /** 该图自己的边框模板 */
+  templateId: string
+  /** 该图自己的片框方向：auto 按自身长短边识别，手动模式只覆盖本图 */
+  orientation: OrientationMode
+  /** 归一化裁剪框（相对原图 0..1），比例始终等于该图当前模板/方向下的比例 */
+  crop: NormRect
+  /** 方形边框滑块覆盖值；缺省 = 模板 square 默认值（仅方形模板有意义） */
+  squareSettings?: SquareSettings
+}
+
+interface ExportProgress {
+  done: number
+  total: number
+}
+
+interface Store {
+  items: ImageItem[]
+  selectedId: string | null
+  /** 入口页选定的边框：本批图片的默认边框（新导入图片在各图边框不一致时回退到它） */
+  templateId: string
+  exporting: ExportProgress | null
+  /** 入口页发起一批新图片：替换现有图片，全部默认使用所选边框；返回是否成功导入 */
+  startBatch: (templateId: string, files: File[]) => Promise<boolean>
+  /** 追加导入图片（编辑页「添加图片」）；返回是否成功导入 */
+  addFiles: (files: File[]) => Promise<void>
+  removeItem: (id: string) => void
+  select: (id: string) => void
+  /** 只修改单张图片的边框（不动入口边框与其他图片） */
+  setItemTemplate: (id: string, templateId: string) => void
+  /** 只修改单张图片的方形滑块（合并覆盖值并按上限钳制，不动其他图片） */
+  setItemSquareSettings: (id: string, patch: Partial<SquareSettings>) => void
+  /** 应用至其他图片：把该图的边框与方形滑块值套用到其余图片（不改各图朝向/裁剪）；返回其他图片数 */
+  applyTemplateToOthers: (id: string) => number
+  /** 只修改单张图片的方向（不动其他图片） */
+  setItemOrientation: (id: string, mode: OrientationMode) => void
+  setCrop: (id: string, crop: NormRect) => void
+  setExporting: (p: ExportProgress | null) => void
+}
+
+let seq = 0
+
+/**
+ * 「当前默认」边框/方向：新导入图片沿用各图一致的取值，不一致（或没有图片）时回退
+ * 入口边框 / 自动方向。缩略图角标用同一判定标出「与默认不同」的图片。
+ * 「是否一致」只看各图彼此，不与入口边框比较——否则把每张图单独改成同一模板也会被误判为不一致。
+ */
+export function currentDefaults(
+  items: ImageItem[],
+  entryTemplateId: string,
+): { templateId: string; orientation: OrientationMode } {
+  return {
+    templateId: uniformValue(items.map((i) => i.templateId)) ?? entryTemplateId,
+    orientation: uniformValue(items.map((i) => i.orientation)) ?? 'auto',
+  }
+}
+
+/** 按指定模板与方向模式取有效裁剪比例（黑边模板为成像区比例；方形模板随源图长短边） */
+function aspectFor(templateId: string, mode: OrientationMode, width: number, height: number): number {
+  const t = orientTemplate(getTemplate(templateId), resolveOrientation(mode, width, height))
+  return cropRatio(t, width, height)
+}
+
+/** 修改 item 的模板/方向：仅当有效比例变化时才重置裁剪框（比例不变时保留用户裁剪） */
+function withAspect(item: ImageItem, templateId: string, mode: OrientationMode): ImageItem {
+  const next: ImageItem = { ...item, templateId, orientation: mode }
+  if (item.status !== 'ready') return next
+  const before = aspectFor(item.templateId, item.orientation, item.width, item.height)
+  const after = aspectFor(templateId, mode, item.width, item.height)
+  if (Math.abs(before - after) < 1e-9) return next
+  return { ...next, crop: defaultCrop(item.width, item.height, after) }
+}
+
+/** 修改单图方向（同值早退；有效比例不变时保留裁剪） */
+function withOrientation(item: ImageItem, mode: OrientationMode): ImageItem {
+  if (item.orientation === mode) return item
+  return withAspect(item, item.templateId, mode)
+}
+
+/** 修改单图模板（同值早退；比例变化时按当前方向重置裁剪） */
+function withTemplate(item: ImageItem, templateId: string): ImageItem {
+  if (item.templateId === templateId) return item
+  return withAspect(item, templateId, item.orientation)
+}
+
+/**
+ * 把源图边框 + 方形滑块覆盖值套用到目标图：同模板也同步覆盖值（withTemplate 同值早退会漏）；
+ * 仅源模板为方形且有覆盖值时复制——胶片源上残留的覆盖值（方形→胶片切换保留）不得带给目标；
+ * 其余情况清空目标覆盖值（回落模板默认）。裁剪仍按目标图自身朝向/比例变化重置。
+ */
+function withTemplateFrom(item: ImageItem, source: ImageItem): ImageItem {
+  const next = withAspect(item, source.templateId, item.orientation)
+  if (getTemplate(source.templateId).square && source.squareSettings) {
+    return { ...next, squareSettings: { ...source.squareSettings } }
+  }
+  if (!next.squareSettings) return next
+  const cleared = { ...next }
+  delete cleared.squareSettings
+  return cleared
+}
+
+/** 滑块百分比钳制到 [0, max] */
+const clampPct = (v: number, max: number): number => Math.min(max, Math.max(0, v))
+
+/** 释放图片占用的 objectURL 与预览解码缓存（图片离开队列时调用） */
+function releaseItems(items: ImageItem[]): void {
+  for (const item of items) {
+    URL.revokeObjectURL(item.url)
+    releasePreviewImage(item.url)
+  }
+}
+
+export const useStore = create<Store>((set, get) => ({
+  items: [],
+  selectedId: null,
+  templateId: FILM_135.id,
+  exporting: null,
+
+  // 入口页发起新一批：旧图片连同裁剪调整一并替换，全部图片默认使用入口所选边框
+  startBatch: async (templateId, files) => {
+    getTemplate(templateId) // 校验模板存在
+    releaseItems(get().items)
+    set({ items: [], selectedId: null, templateId })
+    await get().addFiles(files)
+    return get().items.length > 0
+  },
+
+  addFiles: async (files) => {
+    const accepted = files.filter(isImageFile)
+    const items: ImageItem[] = []
+    for (const file of accepted) {
+      const base = {
+        id: `img-${++seq}`,
+        file,
+        url: URL.createObjectURL(file),
+        name: file.name,
+        templateId: FILM_135.id,
+        orientation: 'auto' as const,
+        crop: { x: 0, y: 0, w: 1, h: 1 },
+      }
+      if (isHeic(file)) {
+        items.push({ ...base, width: 0, height: 0, status: 'unsupported' })
+        continue
+      }
+      try {
+        const size = await decodeSize(file)
+        items.push({ ...base, ...size, status: 'ready' })
+      } catch {
+        URL.revokeObjectURL(base.url)
+      }
+    }
+    if (!items.length) return
+    // 提交时按当前默认边框/方向重算裁剪框：解码期间切换不会留下旧比例裁剪框
+    set((s) => {
+      const { templateId, orientation: mode } = currentDefaults(s.items, s.templateId)
+      const committed = items.map((i) =>
+        i.status === 'ready'
+          ? {
+              ...i,
+              templateId,
+              orientation: mode,
+              crop: defaultCrop(i.width, i.height, aspectFor(templateId, mode, i.width, i.height)),
+            }
+          : { ...i, templateId, orientation: mode },
+      )
+      return {
+        items: [...s.items, ...committed],
+        selectedId: s.selectedId ?? committed.find((i) => i.status === 'ready')?.id ?? committed[0].id,
+      }
+    })
+  },
+
+  removeItem: (id) => {
+    const item = get().items.find((i) => i.id === id)
+    if (item) releaseItems([item])
+    set((s) => {
+      const items = s.items.filter((i) => i.id !== id)
+      const selectedId =
+        s.selectedId === id ? (items.find((i) => i.status === 'ready')?.id ?? items[0]?.id ?? null) : s.selectedId
+      return { items, selectedId }
+    })
+  },
+
+  select: (id) => set({ selectedId: id }),
+
+  // 单图边框：只改这一张，不影响其他图片与入口边框
+  setItemTemplate: (id, templateId) => {
+    getTemplate(templateId) // 校验模板存在
+    set((s) => ({
+      items: s.items.map((i) => (i.id === id ? withTemplate(i, templateId) : i)),
+    }))
+  },
+
+  // 单图方形滑块：合并覆盖值并按上限钳制，只改这一张（缺省基线取模板默认）
+  setItemSquareSettings: (id, patch) => {
+    set((s) => ({
+      items: s.items.map((i) => {
+        if (i.id !== id) return i
+        const spec = getTemplate(i.templateId).square
+        const current = i.squareSettings ?? { marginPct: spec?.marginPct ?? 0, linePct: spec?.linePct ?? 0 }
+        const next = { ...current, ...patch }
+        return {
+          ...i,
+          squareSettings: {
+            marginPct: clampPct(next.marginPct, SQUARE_MARGIN_MAX),
+            linePct: clampPct(next.linePct, SQUARE_LINE_MAX),
+          },
+        }
+      }),
+    }))
+  },
+
+  // 应用至其他图片：换边框并同步方形滑块值、不动各图朝向；已是该边框的图片保留裁剪，源图自身不变
+  applyTemplateToOthers: (id) => {
+    const { items } = get()
+    const source = items.find((i) => i.id === id)
+    if (!source || items.length < 2) return 0
+    set({ items: items.map((i) => (i.id === id ? i : withTemplateFrom(i, source))) })
+    return items.length - 1
+  },
+
+  // 单图方向：只改这一张，不影响其他图片
+  setItemOrientation: (id, mode) => {
+    set((s) => ({
+      items: s.items.map((i) => (i.id === id ? withOrientation(i, mode) : i)),
+    }))
+  },
+
+  setCrop: (id, crop) =>
+    set((s) => ({ items: s.items.map((i) => (i.id === id ? { ...i, crop } : i)) })),
+
+  setExporting: (p) => set({ exporting: p }),
+}))
+
+export function useSelectedItem(): ImageItem | null {
+  return useStore((s) => s.items.find((i) => i.id === s.selectedId) ?? null)
+}

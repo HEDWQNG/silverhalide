@@ -1,0 +1,1375 @@
+/**
+ * 运行时冒烟验证：通过 CDP 驱动无头 Edge，验证
+ * 1) 渲染管线像素正确性（成像区/齿孔颜色、齿孔朝向、边缘柔化、导出尺寸、纵向孔形）
+ * 2) 入口页边框卡片与示例成品图 → 点卡片选图进入编辑页 → 预览 → 裁剪框拖拽缩放 的完整 DOM 流程
+ * 3) 本图边框下拉切换、方向自动识别/手动切换、导出固定 100% 与画质默认 90%
+ * 4) 每图独立边框/方向、全屏预览、应用至其他图片
+ * 5) 返回入口 / 继续编辑 / 新一批替换确认
+ * 用法：node scripts/smoke.mjs [devServerBase] [debugPort]（默认 http://localhost:5173/、自动分配端口）
+ */
+import { spawn } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const BASE = process.argv[2] ?? 'http://localhost:5173/'
+// 端口 0 = 自动分配，彻底避开残留浏览器实例；显式传端口时沿用传入值
+const REQUESTED_PORT = process.argv[3] ? Number(process.argv[3]) : 0
+const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// 独立用户目录：避免复用上一轮残留的浏览器实例与页面状态（残留页面会让后续断言读到旧数据）
+const userDataDir = mkdtempSync(join(tmpdir(), 'filmhub-smoke-'))
+const cleanup = () => {
+  try {
+    proc.kill()
+  } catch {
+    /* 已退出 */
+  }
+  try {
+    rmSync(userDataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  } catch {
+    /* 文件仍被占用时留给系统清理 */
+  }
+}
+
+const proc = spawn(EDGE, [
+  '--headless',
+  '--disable-gpu',
+  '--no-sandbox',
+  `--user-data-dir=${userDataDir}`,
+  `--remote-debugging-port=${REQUESTED_PORT}`,
+  BASE,
+], { stdio: 'ignore' })
+
+const fail = (msg) => {
+  console.error(`✗ ${msg}`)
+  cleanup()
+  process.exit(1)
+}
+
+/** 端口 0 时从 DevToolsActivePort 读取浏览器实际分配的端口 */
+async function resolvePort() {
+  if (REQUESTED_PORT) return REQUESTED_PORT
+  const file = join(userDataDir, 'DevToolsActivePort')
+  for (let i = 0; i < 80; i++) {
+    try {
+      const [port] = readFileSync(file, 'utf8').split(/\r?\n/)
+      if (port) return Number(port)
+    } catch {
+      /* 文件尚未写入 */
+    }
+    await sleep(100)
+  }
+  throw new Error('无法从 DevToolsActivePort 读取调试端口')
+}
+
+let PORT
+try {
+  PORT = await resolvePort()
+} catch (e) {
+  fail(e instanceof Error ? e.message : '无法读取调试端口')
+}
+
+let targets = []
+for (let i = 0; i < 60; i++) {
+  try {
+    targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
+    if (targets.some((t) => t.type === 'page')) break
+  } catch { /* 尚未就绪 */ }
+  await sleep(250)
+}
+const page = targets.find((t) => t.type === 'page')
+if (!page) fail('无法连接 Edge DevTools')
+
+const ws = new WebSocket(page.webSocketDebuggerUrl)
+await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej })
+
+let seq = 0
+const pending = new Map()
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data)
+  if (m.id && pending.has(m.id)) {
+    pending.get(m.id)(m)
+    pending.delete(m.id)
+  }
+}
+const send = (method, params = {}) =>
+  new Promise((res) => {
+    const id = ++seq
+    pending.set(id, res)
+    ws.send(JSON.stringify({ id, method, params }))
+  })
+
+await send('Runtime.enable')
+const evalJS = async (expression) => {
+  // 初始导航可能销毁执行上下文：CDP 返回 error（无 result）而非页面异常，短重试等待就绪
+  for (let i = 0; ; i++) {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+    if (r.result) {
+      if (r.result.exceptionDetails) fail(`页面执行异常: ${JSON.stringify(r.result.exceptionDetails)}`)
+      return r.result.result.value
+    }
+    if (i >= 20) fail(`CDP 调用失败: ${JSON.stringify(r.error ?? r)}`)
+    await sleep(250)
+  }
+}
+
+// 等待应用挂载（入口页）；超时即失败，避免页面崩溃时脚本无限挂起
+await evalJS(`new Promise((res, rej) => {
+  const t0 = Date.now()
+  const t = setInterval(() => {
+    if (document.querySelector('.tpl-card')) { clearInterval(t); res(true) }
+    else if (Date.now() - t0 > 15000) { clearInterval(t); rej(new Error('入口页 15 秒内未挂载')) }
+  }, 100)
+})`)
+
+// 1) 渲染管线像素验证
+const px = await evalJS(`(async () => {
+  const { renderFramed } = await import('/src/lib/render.ts')
+  const { FILM_135, XPAN } = await import('/src/templates/presets.ts')
+  const { holeRects } = await import('/src/templates/geometry.ts')
+  const src = document.createElement('canvas')
+  src.width = 1000; src.height = 1000
+  const sc = src.getContext('2d')
+  sc.fillStyle = '#ff0000'; sc.fillRect(0, 0, 1000, 1000)
+  const crop = { x: 0, y: 0, width: 1000, height: 1000 }
+  const out = renderFramed(src, crop, FILM_135, { scale: 0.72 })
+  const ctx = out.getContext('2d')
+  const at = (x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data)
+  const h0 = holeRects(FILM_135, out.width, out.height)[0]
+  const midY = Math.round(h0.y + h0.height / 2)
+  // 沿孔右侧向外扫描，找到从红底到白之间的过渡像素，验证柔边存在
+  const scanFeather = (c, r) => {
+    const cx = c.getContext('2d')
+    const my = Math.round(r.y + r.height / 2)
+    for (let x = Math.round(r.x + r.width); x < Math.round(r.x + r.width) + 12; x++) {
+      const [, g] = Array.from(cx.getImageData(x, my, 1, 1).data)
+      if (g > 0 && g < 255) return true
+    }
+    return false
+  }
+  const feathered = scanFeather(out, h0)
+  const out2 = renderFramed(src, crop, XPAN, { scale: 0.72 })
+  // 纵向模板：孔应旋转为横向长条，排布在左右两侧
+  const { orientTemplate } = await import('/src/templates/geometry.ts')
+  const pt = orientTemplate(FILM_135, 'portrait')
+  const outP = renderFramed(src, crop, pt, { scale: 0.72 })
+  const hp = holeRects(pt, outP.width, outP.height)[0]
+  const pcx = outP.getContext('2d')
+  const pHole = Array.from(pcx.getImageData(Math.round(hp.x + hp.width / 2), Math.round(hp.y + hp.height / 2), 1, 1).data)
+  return {
+    w: out.width, h: out.height,
+    center: at(Math.round(out.width / 2), Math.round(out.height / 2)),
+    hole: at(Math.round(h0.x + h0.width / 2), midY),
+    holeW: Math.round(h0.width), holeH: Math.round(h0.height),
+    feathered,
+    xpanW: out2.width, xpanH: out2.height,
+    pW: outP.width, pH: outP.height,
+    pHoleW: Math.round(hp.width), pHoleH: Math.round(hp.height),
+    pHole, pFeathered: scanFeather(outP, hp),
+  }
+})()`)
+if (px.w !== 720 || px.h !== 686) fail(`135 导出尺寸错误: ${px.w}x${px.h}（应 720x686）`)
+if (px.center.join() !== '255,0,0,255') fail(`成像区颜色错误: ${px.center}`)
+if (px.hole.join() !== '255,255,255,255') fail(`齿孔颜色错误: ${px.hole}`)
+if (px.holeH <= px.holeW) fail(`齿孔应为竖向长条，实际 ${px.holeW}x${px.holeH}`)
+if (!px.feathered) fail('齿孔边缘无柔化过渡')
+if (px.xpanW !== 720 || px.xpanH !== 388) fail(`XPan 导出尺寸错误: ${px.xpanW}x${px.xpanH}（应 720x388）`)
+if (px.pW !== 720 || px.pH !== 756) fail(`纵向导出尺寸错误: ${px.pW}x${px.pH}（应 720x756）`)
+if (px.pHoleW <= px.pHoleH) fail(`纵向齿孔应为横向长条，实际 ${px.pHoleW}x${px.pHoleH}`)
+if (px.pHole.join() !== '255,255,255,255') fail(`纵向齿孔颜色错误: ${px.pHole}`)
+if (!px.pFeathered) fail('纵向齿孔边缘无柔化过渡')
+console.log(`✓ 渲染管线：135=720x686 / XPan=720x388 / 纵向=720x756，竖孔 ${px.holeW}x${px.holeH} / 横孔 ${px.pHoleW}x${px.pHoleH}，边缘柔化正常，成像区红色、齿孔白色`)
+
+// 1c) 黑边模板像素验证：黑片基 / 居中成像 / 外裁齿孔仅黑带 / 无边字 / 纵向
+const px2 = await evalJS(`(async () => {
+  const { renderFramed } = await import('/src/lib/render.ts')
+  const { FILM_135_NORMAL, XPAN_NORMAL } = await import('/src/templates/presets.ts')
+  const { holeRects, imageRect, orientTemplate } = await import('/src/templates/geometry.ts')
+  const mk = (w, h) => {
+    const c = document.createElement('canvas')
+    c.width = w; c.height = h
+    const x = c.getContext('2d')
+    x.fillStyle = '#ff0000'; x.fillRect(0, 0, w, h)
+    return c
+  }
+  const src = mk(3600, 2400)
+  const crop = { x: 0, y: 0, width: 3600, height: 2400 }
+  const out = renderFramed(src, crop, FILM_135_NORMAL, { scale: 1 })
+  const at = (c, x, y) => Array.from(c.getContext('2d').getImageData(x, y, 1, 1).data)
+  const nonBlack = (p) => p[0] > 40 || p[1] > 40 || p[2] > 40
+  const img = imageRect(FILM_135_NORMAL, out.width, out.height)
+  const h0 = holeRects(FILM_135_NORMAL, out.width, out.height)[0]
+  // 外裁孔：外侧 2.2mm 被裁、仅露内侧 0.59mm，采样取露出段中点（完整孔中点已在画布外）
+  const visH = h0.y + h0.height
+  const holeY = Math.round(visH / 2)
+  const holeCX = Math.round(h0.x + h0.width / 2)
+  // 顶带孔间隙中心：应为纯黑片基
+  const bandX = Math.round(h0.x + h0.width + (475 - 198) / 2)
+  // 无边字：黑带内侧（露出孔段以下至成像上缘 / 成像下缘至底排孔）整行纯黑
+  let bandInk = 0
+  for (let y = Math.round(visH) + 12; y < img.y - 4; y += 6) {
+    for (let x = 4; x < out.width - 4; x += 6) if (nonBlack(at(out, x, y))) bandInk++
+  }
+  for (let y = img.y + img.height + 4; y < out.height - Math.round(visH) - 12; y += 6) {
+    for (let x = 4; x < out.width - 4; x += 6) if (nonBlack(at(out, x, y))) bandInk++
+  }
+  // 侧黑边无条码：左右 1mm 黑边在成像行范围内纯黑
+  let sideInk = 0
+  for (let y = img.y; y <= img.y + img.height; y += 6) {
+    for (let x = 2; x < img.x - 2; x += 2) if (nonBlack(at(out, x, y))) sideInk++
+    for (let x = img.x + img.width + 3; x < out.width - 2; x += 2) if (nonBlack(at(out, x, y))) sideInk++
+  }
+  // 外裁位置：顶排孔顶边齐平画布上边界（y=0 孔中心白）、孔间隙顶边黑
+  const topWhite = at(out, holeCX, 0)
+  const gapTop = at(out, bandX, 0)
+  // 露出高度：沿孔中心列向下扫到片基黑，应 ≈59px（0.59mm，含柔边过渡容差）
+  let exposedEnd = 0
+  for (let y = 0; y < 200; y++) {
+    const [r, g, b] = at(out, holeCX, y)
+    if (r < 40 && g < 40 && b < 40) { exposedEnd = y; break }
+  }
+  const pt = orientTemplate(FILM_135_NORMAL, 'portrait')
+  const srcP = mk(2400, 3600)
+  const outP = renderFramed(srcP, { x: 0, y: 0, width: 2400, height: 3600 }, pt, { scale: 1 })
+  const imgP = imageRect(pt, outP.width, outP.height)
+  const hp = holeRects(pt, outP.width, outP.height)[0]
+  const visW = hp.x + hp.width
+  const holeX = Math.round(visW / 2)
+  const holeCY = Math.round(hp.y + hp.height / 2)
+  const pBandY = Math.round(hp.y + hp.height + (475 - 198) / 2)
+  const pTopWhite = at(outP, 0, holeCY)
+  let pExposedEnd = 0
+  for (let x = 0; x < 200; x++) {
+    const [r, g, b] = at(outP, x, holeCY)
+    if (r < 40 && g < 40 && b < 40) { pExposedEnd = x; break }
+  }
+  // 纵向无边字：左右带内侧（露出孔列以里至成像缘）整列纯黑
+  let pBandInk = 0
+  for (let x = Math.round(visW) + 12; x < imgP.x - 4; x += 6) {
+    for (let y = 4; y < outP.height - 4; y += 6) if (nonBlack(at(outP, x, y))) pBandInk++
+  }
+  for (let x = imgP.x + imgP.width + 4; x < outP.width - Math.round(visW) - 12; x += 6) {
+    for (let y = 4; y < outP.height - 4; y += 6) if (nonBlack(at(outP, x, y))) pBandInk++
+  }
+  // 纵向上下黑边纯黑（无旋转条码/小代码）
+  let pSideInk = 0
+  for (let x = imgP.x; x <= imgP.x + imgP.width; x += 6) {
+    for (let y = 2; y < imgP.y - 2; y += 2) if (nonBlack(at(outP, x, y))) pSideInk++
+    for (let y = imgP.y + imgP.height + 3; y < outP.height - 2; y += 2) if (nonBlack(at(outP, x, y))) pSideInk++
+  }
+  const srcX = mk(6500, 2400)
+  const outX = renderFramed(srcX, { x: 0, y: 0, width: 6500, height: 2400 }, XPAN_NORMAL, { scale: 1 })
+  const xRects = holeRects(XPAN_NORMAL, outX.width, outX.height)
+  return {
+    w: out.width, h: out.height,
+    center: at(out, Math.round(out.width / 2), Math.round(out.height / 2)),
+    hole: at(out, holeCX, holeY),
+    band: at(out, bandX, holeY),
+    corner: at(out, 2, 2),
+    imgY: img.y, imgH: img.height,
+    cornerCut: at(out, img.x + 3, img.y + 3),
+    edgeMid: at(out, img.x + 3, Math.round(img.y + img.height / 2)),
+    pCornerCut: at(outP, imgP.x + 3, imgP.y + 3),
+    bandInk, sideInk, topWhite, gapTop, exposedEnd,
+    pW: outP.width, pH: outP.height,
+    pHole: at(outP, holeX, holeCY),
+    pBand: at(outP, holeX, pBandY),
+    pImgX: imgP.x, pImgW: imgP.width,
+    pTopWhite, pExposedEnd, pBandInk, pSideInk,
+    xW: outX.width, xH: outX.height,
+    xHoles: xRects.length, xFirstX: xRects[0].x, xLastRight: xRects[13].x + xRects[13].width,
+  }
+})()`)
+if (px2.w !== 3800 || px2.h !== 2600) fail(`135 黑边导出尺寸错误: ${px2.w}x${px2.h}（应 3800x2600）`)
+if (px2.center.join() !== '255,0,0,255') fail(`135 黑边成像区颜色错误: ${px2.center}`)
+if (px2.hole.join() !== '255,255,255,255') fail(`135 黑边外裁齿孔露出段颜色错误: ${px2.hole}`)
+if (px2.band.join() !== '0,0,0,255') fail(`135 黑边黑带颜色错误: ${px2.band}`)
+if (px2.corner.join() !== '0,0,0,255') fail(`135 黑边片基角落颜色错误: ${px2.corner}`)
+if (px2.bandInk !== 0) fail(`135 黑边黑带内侧存在边字墨迹 ${px2.bandInk} 像素`)
+if (px2.sideInk !== 0) fail(`135 黑边侧黑边存在条码/小代码墨迹 ${px2.sideInk} 像素`)
+if (px2.topWhite.join() !== '255,255,255,255') fail(`135 黑边顶排孔顶边应齐平画布上边界（y=0 白），实际 ${px2.topWhite}`)
+if (px2.gapTop.join() !== '0,0,0,255') fail(`135 黑边顶边孔间隙应为黑片基，实际 ${px2.gapTop}`)
+if (px2.exposedEnd < 54 || px2.exposedEnd > 70) fail(`135 黑边齿孔露出高度应 ≈59px（0.59mm），实际 ${px2.exposedEnd}`)
+if (px2.imgY !== 100 || px2.imgH !== 2400) fail(`135 黑边成像区未居中: y=${px2.imgY} h=${px2.imgH}`)
+if (px2.pW !== 2600 || px2.pH !== 3800) fail(`135 黑边纵向尺寸错误: ${px2.pW}x${px2.pH}（应 2600x3800）`)
+if (px2.pHole.join() !== '255,255,255,255') fail(`135 黑边纵向外裁齿孔露出段颜色错误: ${px2.pHole}`)
+if (px2.pBand.join() !== '0,0,0,255') fail(`135 黑边纵向黑带颜色错误: ${px2.pBand}`)
+if (px2.pImgX !== 100 || px2.pImgW !== 2400) fail(`135 黑边纵向成像区未居中: x=${px2.pImgX} w=${px2.pImgW}`)
+if (px2.pTopWhite.join() !== '255,255,255,255') fail(`135 黑边纵向左列孔应齐平画布左边界（x=0 白），实际 ${px2.pTopWhite}`)
+if (px2.pExposedEnd < 54 || px2.pExposedEnd > 70) fail(`135 黑边纵向齿孔露出宽度应 ≈59px，实际 ${px2.pExposedEnd}`)
+if (px2.pBandInk !== 0) fail(`135 黑边纵向黑带内侧存在边字墨迹 ${px2.pBandInk} 像素`)
+if (px2.pSideInk !== 0) fail(`135 黑边纵向上下黑边存在条码/小代码墨迹 ${px2.pSideInk} 像素`)
+if (px2.xW !== 6700 || px2.xH !== 2600) fail(`XPan 黑边导出尺寸错误: ${px2.xW}x${px2.xH}（应 6700x2600）`)
+if (px2.xHoles !== 28) fail(`XPan 黑边每排应 14 孔、上下共 28 孔，实际 ${px2.xHoles}`)
+if (!(px2.xFirstX > 0 && px2.xLastRight < px2.xW)) fail(`XPan 黑边 14 孔端孔应完整落画布内（首孔 x=${px2.xFirstX}，末孔右缘=${px2.xLastRight}，画布宽 ${px2.xW}）`)
+if (Math.abs(px2.xFirstX - 163.5) > 1 || Math.abs(px2.xW - px2.xLastRight - 163.5) > 1) fail(`XPan 黑边端留黑应 ≈163.5px（1.635mm），实际起端 ${px2.xFirstX} / 末端 ${px2.xW - px2.xLastRight}`)
+if (px2.cornerCut.join() !== '0,0,0,255') fail(`135 黑边成像区四角应圆角（角内像素为黑片基），实际 ${px2.cornerCut}`)
+if (px2.edgeMid.join() !== '255,0,0,255') fail(`135 黑边成像区左缘中部应为照片内容，实际 ${px2.edgeMid}`)
+if (px2.pCornerCut.join() !== '0,0,0,255') fail(`135 黑边纵向成像区四角应圆角，实际 ${px2.pCornerCut}`)
+console.log(`✓ 黑边模板：135 黑边=3800x2600 / 纵向=2600x3800 / XPan 黑边=6700x2600（14 孔端孔完整、端留黑 1.635mm），片基纯黑、成像居中四角圆角、外裁齿孔仅露内侧 0.59mm 且齐平画布边界、横纵均无边字`)
+
+// 1d) 入口页：流式边框卡片 + 每种边框各一张示例成品图（静态图直接展示，不过渲染管线），编辑页控件不得出现在入口
+const entry = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const samples = () => [...document.querySelectorAll('.tpl-card__sample')]
+  const start = performance.now()
+  // 示例图异步加载（懒加载）：轮询直到四张图都解码出尺寸
+  while (performance.now() - start < 8000 && samples().some((i) => !i.naturalWidth)) await wait(50)
+  const cards = [...document.querySelectorAll('.tpl-card')]
+  return {
+    count: cards.length,
+    roles: cards.map((c) => c.getAttribute('role')),
+    focusable: cards.every((c) => c.tabIndex === 0),
+    cards: cards.map((c) => {
+      const s = c.querySelector('.tpl-card__sample')
+      return {
+        tag: s ? s.tagName : null, w: s?.naturalWidth ?? 0, h: s?.naturalHeight ?? 0, src: s?.getAttribute('src') ?? '', lazy: s ? s.loading === 'lazy' : false,
+        label: c.getAttribute('aria-label'),
+        name: c.querySelector('.tpl-card__name').textContent,
+        ratio: c.querySelector('.tpl-card__ratio').textContent,
+      }
+    }),
+    // 逐个取回示例图字节：入口页只应加载网页用尺寸的图（全尺寸原图会拖慢首屏、超出部分手机的解码上限）
+    bytes: await Promise.all(samples().map((i) => fetch(i.src).then((r) => r.arrayBuffer()).then((b) => b.byteLength))),
+    fileInputs: document.querySelectorAll('input[type=file]').length,
+    noEditor: !document.querySelector('.editor') && !document.querySelector('.thumb-strip') && !document.querySelector('.export-bar'),
+    noPickers: !document.querySelector('.header select') && !document.querySelector('.header .orientation-picker'),
+  }
+})()`)
+if (entry.count !== 6) fail(`入口页应有 6 张边框卡片，实际 ${entry.count}`)
+if (!entry.roles.every((r) => r === 'button')) fail(`边框卡片应为可点击按钮角色，实际 ${JSON.stringify(entry.roles)}`)
+if (!entry.focusable) fail('边框卡片应可键盘聚焦（Tab 进入后 Enter/空格选图）')
+const EXPECT_ENTRY = [
+  { name: '135 全孔', ratio: '21:20', frame: 36.75 / 35, file: 'sample2_film-135.jpg' },
+  { name: 'XPan 全孔', ratio: '13:7', frame: 65 / 35, file: 'sample1_xpan.jpg' },
+  { name: '135 黑边', ratio: '3:2', frame: 38 / 26, file: 'sample3_film-135-normal.jpg' },
+  { name: 'XPan 黑边', ratio: '65:24', frame: 67 / 26, file: 'sample4_xpan-normal.jpg' },
+  // 大师边框1样例 = 用户提供的成品图静态直出（1080×1119，登记于 src/assets/samples，不过渲染管线）
+  { name: '大师边框1', ratio: '1:1', frame: 1080 / 1119, file: 'sample5_square-line.jpg' },
+  // 大师边框2样例 = 用户提供的成品图静态直出（1176×1080，无黑线）
+  { name: '大师边框2', ratio: '1:1', frame: 1176 / 1080, file: 'sample6_square-plain.jpg' },
+]
+for (const [i, want] of EXPECT_ENTRY.entries()) {
+  const got = entry.cards[i]
+  if (got.name !== want.name) fail(`第 ${i + 1} 张卡片命名应为「${want.name}」，实际「${got.name}」`)
+  if (got.ratio !== want.ratio) fail(`「${want.name}」裁剪比例标签应为 ${want.ratio}，实际「${got.ratio}」`)
+  if (got.label !== `使用「${want.name}」选择图片`) fail(`「${want.name}」卡片无障碍标签错误: ${got.label}`)
+  if (!want.file) {
+    if (got.tag !== null) fail(`「${want.name}」未登记样例，卡片舞台应留空，实际 <${got.tag}>`)
+    continue
+  }
+  if (got.tag !== 'IMG') fail(`「${want.name}」示例应是静态成品图 <img>（已带边框，不再过渲染管线），实际 <${got.tag.toLowerCase()}>`)
+  if (!got.src.includes(want.file)) fail(`「${want.name}」应使用示例图 ${want.file}，实际 ${got.src}`)
+  if (!got.w || Math.abs(got.w / got.h - want.frame) > 0.005) {
+    fail(`「${want.name}」示例图整框比例错误: ${got.w}x${got.h}（应 ${want.frame.toFixed(3)}:1）`)
+  }
+  if (!got.lazy) fail(`「${want.name}」示例图应懒加载（loading="lazy"）`)
+  if (got.w > 1440) fail(`「${want.name}」示例图宽 ${got.w}px 超出网页用尺寸（长边 ≤1440）`)
+}
+const registeredSamples = entry.cards.filter((c) => c.src)
+if (new Set(registeredSamples.map((c) => c.src)).size !== registeredSamples.length) fail('不同边框应使用各不相同的示例图')
+const entryTotal = entry.bytes.reduce((a, b) => a + b, 0)
+if (entry.bytes.some((b) => b > 600 * 1024)) fail(`单张示例图超过 600KB：${entry.bytes.map((b) => Math.round(b / 1024) + 'KB').join(' / ')}`)
+// 6 模板 6 张网页用样例（均为用户提供成品图，合计约 1.1MB）：上限 1.2MB
+if (entryTotal > 1200 * 1024) fail(`入口页示例图合计 ${(entryTotal / 1024).toFixed(0)}KB，超过 1.2MB`)
+if (entry.fileInputs !== 1) fail(`入口页应只有一个（画廊共用的）文件选择框，实际 ${entry.fileInputs} 个`)
+if (!entry.noEditor) fail('入口页不应出现编辑页控件（裁剪/预览/缩略图/导出栏）')
+if (!entry.noPickers) fail('入口页顶部不应出现边框/方向选择器')
+console.log(`✓ 入口页：${entry.count} 张边框卡片，每种边框各一张示例成品图（${entry.cards.map((c) => `${c.name} ${c.w}x${c.h}`).join(' / ')}，合计 ${(entryTotal / 1024).toFixed(0)}KB），无编辑页控件`)
+
+// 1e) 入口页手机布局（320 / 360 / 390px）：两列卡片；舞台随卡片宽度变矮、示例图铺满卡片
+//     （不能是窄卡片配 300px 高舞台的小图），卡片内文字不得横向溢出
+const mobileReports = []
+for (const width of [320, 360, 390]) {
+  await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true })
+  await sleep(400)
+  const entryMobile = await evalJS(`(() => {
+    const cards = [...document.querySelectorAll('.tpl-card')]
+    const rect = (el) => el.getBoundingClientRect()
+    const rows = cards.map((c) => {
+      const r = rect(c)
+      const s = rect(c.querySelector('.tpl-card__stage'))
+      const sample = c.querySelector('.tpl-card__sample')
+      const i = sample ? rect(sample) : { width: 0, height: 0 } // 未登记样例时的留空兜底
+      return {
+        left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: r.width,
+        stageW: s.width, stageH: s.height, imgW: i.width, imgH: i.height,
+        // 卡片内文字不得横向溢出
+        overflow: c.scrollWidth - c.clientWidth,
+      }
+    })
+    return {
+      vw: window.innerWidth,
+      pageW: document.documentElement.scrollWidth,
+      rows,
+    }
+  })()`)
+  const where = `手机 ${width}px 入口页`
+  const [m0, m1, m2, m3, m4, m5] = entryMobile.rows
+  if (entryMobile.vw !== width) fail(`${where}：视口应为 ${width}px，实际 ${entryMobile.vw}`)
+  if (entryMobile.pageW > width) fail(`${where}：出现横向滚动，页面宽 ${entryMobile.pageW}`)
+  if (Math.abs(m0.top - m1.top) > 1 || m1.left < m0.right) fail(`${where}：前两张卡片应并排成一行，实际 ${JSON.stringify([m0, m1])}`)
+  if (Math.abs(m2.top - m3.top) > 1 || m3.left < m2.right) fail(`${where}：中间两张卡片应并排成一行，实际 ${JSON.stringify([m2, m3])}`)
+  if (m2.top < m0.bottom) fail(`${where}：卡片应排成多行，实际第一行底 ${m0.bottom}、第二行顶 ${m2.top}`)
+  if (Math.abs(m4.top - m5.top) > 1 || m5.left < m4.right) fail(`${where}：方形两张卡片应并排成第三行，实际 ${JSON.stringify([m4, m5])}`)
+  if (m4.top < m2.bottom) fail(`${where}：卡片应排成三行，实际第二行底 ${m2.bottom}、第三行顶 ${m4.top}`)
+  if (entryMobile.rows.some((r) => r.w < width * 0.4)) {
+    fail(`${where}：两列下每张卡片宽应 ≥40% 视口，实际 ${entryMobile.rows.map((r) => Math.round(r.w)).join(' / ')}`)
+  }
+  if (entryMobile.rows.some((r) => r.stageH > r.stageW * 1.1)) {
+    fail(`${where}：舞台应随卡片宽度变矮（高 ≤ 1.1×宽），实际 ${entryMobile.rows.map((r) => `${Math.round(r.stageW)}x${Math.round(r.stageH)}`).join(' / ')}`)
+  }
+  // 最高的示例（135 全孔 21:20）撑满舞台高度，最宽的示例（XPan 黑边 67:26）撑满舞台宽度
+  if (m0.imgH < m0.stageH * 0.85) fail(`${where}：「135 全孔」示例图应撑满舞台高度，实际图高 ${m0.imgH} / 舞台高 ${m0.stageH}`)
+  if (m3.imgW < m3.stageW * 0.85) fail(`${where}：「XPan 黑边」示例图应撑满舞台宽度，实际图宽 ${m3.imgW} / 舞台宽 ${m3.stageW}`)
+  if (entryMobile.rows.some((r) => r.overflow > 0)) fail(`${where}：卡片内文字横向溢出 ${JSON.stringify(entryMobile.rows.map((r) => r.overflow))}`)
+  mobileReports.push(`${width}px 卡片宽 ${Math.round(m0.w)}、舞台 ${Math.round(m0.stageW)}x${Math.round(m0.stageH)}`)
+}
+await send('Emulation.clearDeviceMetricsOverride')
+await sleep(400)
+console.log(`✓ 入口页手机布局：两列两行，示例图铺满卡片、文字无溢出（${mobileReports.join('；')}）`)
+
+// 2) DOM 流程：入口页点卡片 → 文件选择 → 进入编辑页 → 预览 → 裁剪框拖拽缩放
+const flow = await evalJS(`(async () => {
+  // 点击卡片应拉起画廊共用的文件选择框：无头环境拦截 click 只记次数
+  const input = document.querySelector('.tpl-grid input[type=file]')
+  let pickerOpened = 0
+  input.click = () => { pickerOpened++ }
+  const cards = [...document.querySelectorAll('.tpl-card')]
+  // 入口页先滚到下方：进入编辑页后应回到顶部
+  window.scrollTo(0, 400)
+  const scrolledBefore = window.scrollY
+  cards[0].click() // 135 全孔
+  const c = document.createElement('canvas')
+  c.width = 800; c.height = 600
+  const cx = c.getContext('2d')
+  cx.fillStyle = '#00ff00'; cx.fillRect(0, 0, 800, 600)
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+  const file = new File([blob], 'test.png', { type: 'image/png' })
+  const dt = new DataTransfer()
+  dt.items.add(file)
+  input.files = dt.files
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  await new Promise((r) => setTimeout(r, 1200))
+  const p = document.querySelector('.preview-canvas')
+  const scrollYAfter = window.scrollY
+
+  // 拖动右下角缩小裁剪框，验证边/角缩放
+  const box = document.querySelector('.cropbox')
+  const frame = document.querySelector('.cropbox__frame')
+  const before = frame.getBoundingClientRect()
+  const opt = (x, y) => ({ bubbles: true, clientX: x, clientY: y, pointerId: 9, pointerType: 'mouse', isPrimary: true })
+  box.dispatchEvent(new PointerEvent('pointerdown', opt(before.right, before.bottom)))
+  box.dispatchEvent(new PointerEvent('pointermove', opt(before.right - 80, before.bottom - 80)))
+  box.dispatchEvent(new PointerEvent('pointerup', opt(before.right - 80, before.bottom - 80)))
+  await new Promise((r) => setTimeout(r, 400))
+  const after = document.querySelector('.cropbox__frame').getBoundingClientRect()
+  return {
+    pickerOpened,
+    scrolledBefore, scrollYAfter,
+    templateValue: document.querySelector('.panel__control--template select')?.value,
+    entryGone: !document.querySelector('.tpl-grid'),
+    headerButtons: [...document.querySelectorAll('.header button')].map((b) => b.textContent),
+    thumb: !!document.querySelector('.thumb'),
+    w: p?.width ?? 0, h: p?.height ?? 0,
+    handles: document.querySelectorAll('.cropbox__handle').length,
+    before: { w: before.width, h: before.height },
+    after: { w: after.width, h: after.height },
+  }
+})()`)
+if (flow.pickerOpened !== 1) fail(`点击边框卡片应拉起 1 次文件选择框，实际 ${flow.pickerOpened} 次`)
+if (!(flow.scrolledBefore > 100)) fail(`入口页应可滚动（用例前置），实际 scrollY=${flow.scrolledBefore}`)
+if (flow.scrollYAfter !== 0) fail(`进入编辑页后应回到页面顶部，实际 scrollY=${flow.scrollYAfter}`)
+if (!flow.entryGone) fail('选图成功后应离开入口页')
+if (flow.headerButtons.join(',') !== '返回入口') fail(`编辑页顶部应只有「返回入口」按钮，实际 ${JSON.stringify(flow.headerButtons)}`)
+if (flow.templateValue !== 'film-135') fail(`从「135 全孔」卡片进入后本图边框应为 film-135，实际 ${flow.templateValue}`)
+if (!flow.thumb) fail('导入后未生成缩略图')
+if (!flow.w || Math.abs(flow.w / flow.h - 36.75 / 35) > 0.02) fail(`预览比例错误: ${flow.w}x${flow.h}`)
+if (flow.handles !== 8) fail(`裁剪框手柄数量错误: ${flow.handles}（应 8）`)
+if (!(flow.after.w < flow.before.w - 10 && flow.after.h < flow.before.h - 10)) {
+  fail(`拖动角缩小裁剪框无效: ${JSON.stringify(flow)}`)
+}
+if (Math.abs(flow.after.w / flow.after.h - flow.before.w / flow.before.h) > 0.02) {
+  fail(`裁剪框缩放后比例未锁定: ${JSON.stringify(flow)}`)
+}
+console.log(
+  `✓ 导入流程：缩略图已生成，预览 ${flow.w}x${flow.h}（21:20），` +
+    `裁剪框 ${Math.round(flow.before.w)}x${Math.round(flow.before.h)} → ${Math.round(flow.after.w)}x${Math.round(flow.after.h)}（比例锁定）`,
+)
+
+// 3) 本图边框下拉框切换到 XPan
+const sw = await evalJS(`(async () => {
+  const sel = document.querySelector('.panel__control--template select')
+  sel.value = 'xpan'
+  sel.dispatchEvent(new Event('change', { bubbles: true }))
+  await new Promise((r) => setTimeout(r, 1200))
+  const p = document.querySelector('.preview-canvas')
+  return {
+    w: p?.width ?? 0, h: p?.height ?? 0, value: sel.value,
+    options: [...sel.options].map((o) => o.textContent),
+  }
+})()`)
+if (!sw.w || Math.abs(sw.w / sw.h - 65 / 35) > 0.02) fail(`切换模板后预览比例错误: ${sw.w}x${sw.h}`)
+if (sw.value !== 'xpan') fail(`下拉框应选中 xpan，实际 ${sw.value}`)
+if (sw.options.length !== 6) fail(`本图边框下拉框应有 6 个选项，实际 ${sw.options.length} 个: ${sw.options.join(' / ')}`)
+if (sw.options[1] !== 'XPan 全孔') fail(`XPan 选项应仅显示边框名「XPan 全孔」: ${sw.options[1]}`)
+console.log(`✓ 本图边框下拉：${sw.options.join(' / ')}；切换后预览 ${sw.w}x${sw.h}（13:7），标签「${sw.options[1]}」`)
+
+// 4) 方向自动识别 + 手动切换 + 导出尺寸/画质 + 导入竞态/预览长边回归
+const ori = await evalJS(`(async () => {
+  const itemBtn = (i) => document.querySelectorAll('.panel__control--orientation .orientation-picker__btn')[i]
+  // 本图边框切回 135，再导入大竖图（触发预览长边封顶分支）
+  const sel = document.querySelector('.panel__control--template select')
+  sel.value = 'film-135'
+  sel.dispatchEvent(new Event('change', { bubbles: true }))
+  await new Promise((r) => setTimeout(r, 800))
+  const c = document.createElement('canvas')
+  c.width = 3000; c.height = 4000
+  const cx = c.getContext('2d')
+  cx.fillStyle = '#0000ff'; cx.fillRect(0, 0, 3000, 4000)
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+  const file = new File([blob], 'portrait.png', { type: 'image/png' })
+  const dt = new DataTransfer()
+  dt.items.add(file)
+  const input = document.querySelector('input[type=file]')
+  input.files = dt.files
+  const labels = [0, 1, 2].map((i) => itemBtn(i).textContent)
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  // 竞态：addFiles 在首个 await 让出后，立即把仅有的一张图改成横向（新图沿用的统一方向随之改变），
+  // 提交时新图裁剪框须按提交时的方向重算
+  itemBtn(1).click()
+  await new Promise((r) => setTimeout(r, 1500))
+  const thumbs = document.querySelectorAll('.thumb')
+  thumbs[thumbs.length - 1].click()
+  await new Promise((r) => setTimeout(r, 1200))
+  const frame = document.querySelector('.cropbox__frame').getBoundingClientRect()
+  const raceRatio = frame.width / frame.height
+  const preview = () => {
+    const p = document.querySelector('.preview-canvas')
+    return { w: p?.width ?? 0, h: p?.height ?? 0 }
+  }
+  itemBtn(0).click() // 自动：竖图 → 纵向
+  await new Promise((r) => setTimeout(r, 1200))
+  const auto = preview()
+  const autoRatio = auto.w / auto.h
+  const autoMaxEdge = Math.max(auto.w, auto.h)
+  itemBtn(1).click() // 手动横向
+  await new Promise((r) => setTimeout(r, 1200))
+  const land = preview()
+  const landRatio = land.w / land.h
+  itemBtn(2).click() // 手动纵向
+  await new Promise((r) => setTimeout(r, 1200))
+  const port = preview()
+  const portRatio = port.w / port.h
+  itemBtn(0).click() // 切回自动
+  await new Promise((r) => setTimeout(r, 1200))
+  const auto2 = preview()
+  const auto2Ratio = auto2.w / auto2.h
+  const quality = document.querySelector('.export-bar__quality input')
+  const batchSelect = document.querySelector('select[aria-label="批量导出方式"]')
+  const dims = document.querySelector('.export-bar__dims')
+  return {
+    raceRatio, autoRatio, autoMaxEdge, landRatio, portRatio, auto2Ratio, labels,
+    qualityValue: quality?.value, dims: dims?.textContent,
+    batchMode: batchSelect?.value,
+    batchOptions: batchSelect ? [...batchSelect.options].map((o) => o.textContent) : [],
+  }
+})()`)
+if (Math.abs(ori.raceRatio - 36.75 / 35) > 0.02) fail(`导入期间切方向后裁剪框应按当前方向重算（21:20），实际 ${ori.raceRatio.toFixed(3)}`)
+if (Math.abs(ori.autoRatio - 35 / 36.75) > 0.02) fail(`竖图自动识别应为纵向 20:21，实际比例 ${ori.autoRatio.toFixed(3)}`)
+if (ori.autoMaxEdge > 1201) fail(`纵向预览长边应封顶 1200，实际 ${ori.autoMaxEdge}`)
+if (Math.abs(ori.landRatio - 36.75 / 35) > 0.02) fail(`手动横向应为 21:20，实际比例 ${ori.landRatio.toFixed(3)}`)
+if (Math.abs(ori.portRatio - 35 / 36.75) > 0.02) fail(`手动纵向应为 20:21，实际比例 ${ori.portRatio.toFixed(3)}`)
+if (Math.abs(ori.auto2Ratio - 35 / 36.75) > 0.02) fail(`切回自动应恢复纵向 20:21，实际比例 ${ori.auto2Ratio.toFixed(3)}`)
+if (ori.labels.join(',') !== '自动,横向,纵向') fail(`方向控件标签错误: ${ori.labels}`)
+if (ori.qualityValue !== '90') fail(`JPG 画质默认应为 90%，实际 ${ori.qualityValue}`)
+if (ori.batchMode !== 'files') fail(`批量方式默认应为逐张，实际 ${ori.batchMode}`)
+if (!ori.batchOptions[0]?.includes('逐张') || !ori.batchOptions[1]?.includes('ZIP')) {
+  fail(`批量方式选项错误: ${ori.batchOptions.join(',')}`)
+}
+// 导出固定 100%：3000x4000 竖图裁 20:21 → 3000x3150，不再有缩放滑块
+if (!ori.dims || !ori.dims.includes('3000×3150')) fail(`预计导出尺寸应按 100% 显示 3000×3150，实际「${ori.dims}」`)
+if (await evalJS(`!!document.querySelector('.export-bar__scale')`)) fail('导出体积滑块应已移除，只保留画质滑块')
+console.log(`✓ 方向识别：竖图自动 20:21 → 手动横向 21:20 → 手动纵向 → 自动恢复；画质默认 ${ori.qualityValue}%，导出尺寸「${ori.dims}」`)
+
+// 5) 单图独立方向：每张图各自调整，互不覆盖
+const perImage = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const thumbs = [...document.querySelectorAll('.thumb')]
+  const preview = () => {
+    const p = document.querySelector('.preview-canvas')
+    return { w: p?.width ?? 0, h: p?.height ?? 0 }
+  }
+  const itemBtn = (i) => document.querySelectorAll('.panel__control--orientation .orientation-picker__btn')[i]
+  const activeItemBtn = () =>
+    [...document.querySelectorAll('.panel__control--orientation .orientation-picker__btn')].findIndex((b) => b.classList.contains('is-active'))
+
+  thumbs[0].click() // 第一张：800x600 横图
+  await wait(900)
+  const firstAuto = preview()
+  itemBtn(2).click() // 本图纵向
+  await wait(900)
+  const firstPortrait = preview()
+  const firstActive = activeItemBtn()
+
+  thumbs[1].click() // 第二张：3000x4000 竖图
+  await wait(900)
+  const secondAuto = preview()
+  itemBtn(1).click() // 本图横向
+  await wait(900)
+  const secondLandscape = preview()
+
+  thumbs[0].click() // 切回第一张，方向应仍是纵向
+  await wait(900)
+  const firstBack = preview()
+  const firstBackActive = activeItemBtn()
+
+  // 用新导入图片验证「单图调整不会成为新图的默认方向」：
+  // 此时 A=纵向、B=横向，各图方向不一致 → 新图回退自动，应高亮「自动」。
+  const probe = document.createElement('canvas')
+  probe.width = 400
+  probe.height = 300
+  const pctx = probe.getContext('2d')
+  pctx.fillStyle = '#ff00ff'
+  pctx.fillRect(0, 0, 400, 300)
+  const probeBlob = await new Promise((r) => probe.toBlob(r, 'image/png'))
+  const dt = new DataTransfer()
+  dt.items.add(new File([probeBlob], 'probe.png', { type: 'image/png' }))
+  const input = document.querySelector('input[type=file]')
+  input.files = dt.files
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  await wait(1500)
+  const allThumbs = [...document.querySelectorAll('.thumb')]
+  allThumbs[allThumbs.length - 1].click()
+  await wait(900)
+  const probeActive = activeItemBtn()
+
+  // 回到第一张做键盘操作：radiogroup 方向键切换（纵向按 ← 应切到横向）
+  thumbs[0].click()
+  await wait(900)
+  const beforeKeyboard = [...document.querySelectorAll('.panel__control--orientation .orientation-picker__btn')]
+  beforeKeyboard[firstBackActive].focus()
+  beforeKeyboard[firstBackActive].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+  await wait(900)
+  const keyboardActive = activeItemBtn()
+  const keyboardPreview = preview()
+
+  return {
+    firstAuto, firstPortrait, secondAuto, secondLandscape, firstBack,
+    firstActive, firstBackActive,
+    keyboardActive, keyboardPreview, probeActive,
+  }
+})()`)
+if (Math.abs(perImage.firstAuto.w / perImage.firstAuto.h - 36.75 / 35) > 0.02) {
+  fail(`横图自动方向应 21:20，实际 ${perImage.firstAuto.w}x${perImage.firstAuto.h}`)
+}
+if (Math.abs(perImage.firstPortrait.w / perImage.firstPortrait.h - 35 / 36.75) > 0.02) {
+  fail(`单图纵向应 20:21，实际 ${perImage.firstPortrait.w}x${perImage.firstPortrait.h}`)
+}
+if (perImage.firstActive !== 2) fail(`单图方向控件应高亮「纵向」，实际 index=${perImage.firstActive}`)
+if (Math.abs(perImage.secondAuto.w / perImage.secondAuto.h - 35 / 36.75) > 0.02) {
+  fail(`竖图自动方向应 20:21，实际 ${perImage.secondAuto.w}x${perImage.secondAuto.h}`)
+}
+if (Math.abs(perImage.secondLandscape.w / perImage.secondLandscape.h - 36.75 / 35) > 0.02) {
+  fail(`第二张单图横向应 21:20，实际 ${perImage.secondLandscape.w}x${perImage.secondLandscape.h}`)
+}
+if (Math.abs(perImage.firstBack.w / perImage.firstBack.h - 35 / 36.75) > 0.02) {
+  fail(`切回第一张后应保持纵向 20:21，实际 ${perImage.firstBack.w}x${perImage.firstBack.h}`)
+}
+if (perImage.firstBackActive !== 2) fail(`切回第一张后方向控件应仍高亮「纵向」，实际 index=${perImage.firstBackActive}`)
+if (perImage.keyboardActive !== 1) fail(`方向键 ← 应从纵向切到横向，实际 index=${perImage.keyboardActive}`)
+if (Math.abs(perImage.keyboardPreview.w / perImage.keyboardPreview.h - 36.75 / 35) > 0.02) {
+  fail(`方向键切换后应为横向 21:20，实际 ${perImage.keyboardPreview.w}x${perImage.keyboardPreview.h}`)
+}
+if (perImage.probeActive !== 0) fail(`各图方向不一致时新导入图应回退「自动」，实际 index=${perImage.probeActive}`)
+console.log('✓ 单图方向：第一张 21:20 → 纵向 20:21；第二张自动 20:21 → 横向 21:20；切回第一张保持纵向；新导入图回退自动；方向键切换正常')
+
+// 5b) 单图独立边框：每张图用下拉框各自切换，互不覆盖；缩略图角标标出与默认不同的图片
+const perBorder = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const thumbs = [...document.querySelectorAll('.thumb')]
+  const preview = () => {
+    const p = document.querySelector('.preview-canvas')
+    return { w: p?.width ?? 0, h: p?.height ?? 0 }
+  }
+  const sel = () => document.querySelector('.panel__control--template select')
+  const setTpl = (id) => {
+    sel().value = id
+    sel().dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  const itemOri = (i) => document.querySelectorAll('.panel__control--orientation .orientation-picker__btn')[i]
+  const cropRatio = () => {
+    const r = document.querySelector('.cropbox__frame').getBoundingClientRect()
+    return r.width / r.height
+  }
+  const badge = (i) => document.querySelectorAll('.thumb')[i].querySelector('.thumb__meta')?.textContent ?? ''
+  const badgesWith = (text) => [...document.querySelectorAll('.thumb__meta')].filter((b) => b.textContent.includes(text)).length
+
+  thumbs[0].click() // 800x600 横图，默认 135
+  await wait(900)
+  const firstDefault = preview()
+  const firstOptions = [...sel().options].map((o) => o.textContent)
+  setTpl('xpan') // 本图 XPan
+  await wait(900)
+  const firstXpan = preview()
+  const firstXpanCrop = cropRatio()
+  const firstValue = sel().value
+
+  // 交叉：本图边框 XPan + 本图纵向 → 下拉框选项按当前方向标注比例，预览与裁剪框都应锁 7:13
+  itemOri(2).click()
+  await wait(900)
+  const firstXpanPortrait = preview()
+  const firstXpanPortraitCrop = cropRatio()
+  const portraitOptions = [...sel().options].map((o) => o.textContent)
+  itemOri(1).click() // 恢复横向
+  await wait(600)
+
+  thumbs[1].click() // 第二张仍是 135
+  await wait(900)
+  const secondDefault = preview()
+  const secondCrop = cropRatio()
+  // 各图边框不一致：默认回落入口边框 135，第一张应挂「XPan 全孔」角标
+  const badgeWhenMixed = badge(0)
+  const secondBadge = badge(1)
+
+  // 第三张（前面导入的 probe）也单独设为 XPan，再把第二张切到 XPan：三张一致后不应再有边框角标
+  const allThumbs = [...document.querySelectorAll('.thumb')]
+  allThumbs[2].click()
+  await wait(900)
+  setTpl('xpan')
+  await wait(900)
+  thumbs[1].click()
+  await wait(900)
+  setTpl('xpan')
+  await wait(900)
+  const xpanBadgesWhenUniform = badgesWith('XPan')
+
+  // 第二张切回 135（供后续用例使用大图 135 横向）：重新不一致，差异图片挂角标
+  setTpl('film-135')
+  await wait(900)
+  const xpanBadgesWhenMixed = badgesWith('XPan')
+
+  return {
+    firstDefault, firstOptions, firstXpan, firstXpanCrop, firstValue, firstXpanPortrait, firstXpanPortraitCrop, portraitOptions,
+    secondDefault, secondCrop, badgeWhenMixed, secondBadge, xpanBadgesWhenUniform, xpanBadgesWhenMixed,
+  }
+})()`)
+const ratioOf = (p) => (p.w && p.h ? p.w / p.h : 0)
+if (Math.abs(ratioOf(perBorder.firstDefault) - 36.75 / 35) > 0.02) {
+  fail(`第一张默认边框应 135（21:20），实际 ${perBorder.firstDefault.w}x${perBorder.firstDefault.h}`)
+}
+// 下拉框选项仅显示边框名（用户要求删除比例后缀），横纵两向一致
+const EXPECT_OPTIONS = ['135 全孔', 'XPan 全孔', '135 黑边', 'XPan 黑边', '大师边框1', '大师边框2']
+if (perBorder.firstOptions.join('|') !== EXPECT_OPTIONS.join('|')) {
+  fail(`横图的下拉框选项应为 ${EXPECT_OPTIONS.join(' / ')}，实际 ${perBorder.firstOptions.join(' / ')}`)
+}
+if (Math.abs(ratioOf(perBorder.firstXpan) - 65 / 35) > 0.02) {
+  fail(`第一张本图 XPan 应 13:7，实际 ${perBorder.firstXpan.w}x${perBorder.firstXpan.h}`)
+}
+if (perBorder.firstValue !== 'xpan') fail(`下拉框应选中 xpan，实际 ${perBorder.firstValue}`)
+if (Math.abs(perBorder.firstXpanCrop - 65 / 35) > 0.02) {
+  fail(`本图 XPan 横向裁剪框应锁 13:7，实际 ${perBorder.firstXpanCrop.toFixed(3)}`)
+}
+if (Math.abs(ratioOf(perBorder.firstXpanPortrait) - 35 / 65) > 0.02) {
+  fail(`XPan + 本图纵向预览应为 7:13，实际 ${perBorder.firstXpanPortrait.w}x${perBorder.firstXpanPortrait.h}`)
+}
+if (Math.abs(perBorder.firstXpanPortraitCrop - 35 / 65) > 0.02) {
+  fail(`XPan + 本图纵向裁剪框应锁 7:13，实际 ${perBorder.firstXpanPortraitCrop.toFixed(3)}`)
+}
+// 纵向下拉框选项与横向一致（仅边框名，不带比例）
+const EXPECT_PORTRAIT = ['135 全孔', 'XPan 全孔', '135 黑边', 'XPan 黑边', '大师边框1', '大师边框2']
+if (perBorder.portraitOptions.join('|') !== EXPECT_PORTRAIT.join('|')) {
+  fail(`纵图的下拉框选项应为 ${EXPECT_PORTRAIT.join(' / ')}，实际 ${perBorder.portraitOptions.join(' / ')}`)
+}
+if (Math.abs(ratioOf(perBorder.secondDefault) - 36.75 / 35) > 0.02) {
+  fail(`第二张不应受第一张影响，应仍为 135（21:20），实际 ${perBorder.secondDefault.w}x${perBorder.secondDefault.h}`)
+}
+if (Math.abs(perBorder.secondCrop - 36.75 / 35) > 0.02) {
+  fail(`第二张裁剪框应锁 21:20，实际 ${perBorder.secondCrop.toFixed(3)}`)
+}
+if (!perBorder.badgeWhenMixed.includes('XPan 全孔')) fail(`各图边框不一致时差异图片应挂边框角标，实际「${perBorder.badgeWhenMixed}」`)
+if (perBorder.secondBadge.includes('XPan')) fail(`未改动的第二张不应挂边框角标，实际「${perBorder.secondBadge}」`)
+if (perBorder.xpanBadgesWhenUniform !== 0) {
+  fail(`各图单独设为同一非默认边框时不应再挂角标，实际 ${perBorder.xpanBadgesWhenUniform} 个`)
+}
+if (perBorder.xpanBadgesWhenMixed !== 2) {
+  fail(`第二张切回 135 后应有 2 张图挂「XPan 全孔」角标，实际 ${perBorder.xpanBadgesWhenMixed} 个`)
+}
+console.log(`✓ 单图边框：下拉框仅边框名 ${perBorder.firstOptions.join(' / ')}（纵横向一致）；第一张 135 21:20 → 本图 XPan 13:7；第二张不受影响；缩略图角标随差异显隐`)
+
+// 5c) 黑边模板 DOM 流程：整框预览比例 ≠ 裁剪比例（3:2 / 65:24），纵向与恢复
+const blackBorder = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const sel = () => document.querySelector('.panel__control--template select')
+  const setTpl = (id) => {
+    sel().value = id
+    sel().dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  const itemOri = (i) => document.querySelectorAll('.panel__control--orientation .orientation-picker__btn')[i]
+  const preview = () => {
+    const p = document.querySelector('.preview-canvas')
+    return { w: p?.width ?? 0, h: p?.height ?? 0 }
+  }
+  const cropRatio = () => {
+    const r = document.querySelector('.cropbox__frame').getBoundingClientRect()
+    return r.width / r.height
+  }
+  // 长边封顶回归须用大于上限的裁剪区：显式选第二张 3000×4000 大图
+  document.querySelectorAll('.thumb')[1].click()
+  await wait(900)
+  setTpl('film-135-normal') // 本图 135 黑边
+  await wait(900)
+  const n135 = preview()
+  const n135Crop = cropRatio()
+  const label135 = sel().options[2].textContent
+  setTpl('xpan-normal') // 本图 XPan 黑边
+  await wait(900)
+  const nxpan = preview()
+  const nxpanCrop = cropRatio()
+  const labelXpan = sel().options[3].textContent
+  itemOri(2).click() // 本图纵向
+  await wait(900)
+  const port = preview()
+  const portCrop = cropRatio()
+  itemOri(1).click() // 恢复横向（供后续全屏用例）
+  await wait(600)
+  setTpl('film-135') // 恢复 135 全齿孔
+  await wait(900)
+  const restored = preview()
+  return { n135, n135Crop, label135, nxpan, nxpanCrop, labelXpan, port, portCrop, restored }
+})()`)
+const bbRatio = (p) => (p.w && p.h ? p.w / p.h : 0)
+if (Math.abs(bbRatio(blackBorder.n135) - 38 / 26) > 0.02) fail(`135 黑边整框预览应 38:26，实际 ${blackBorder.n135.w}x${blackBorder.n135.h}`)
+if (Math.abs(blackBorder.n135Crop - 3 / 2) > 0.02) fail(`135 黑边裁剪框应锁 3:2，实际 ${blackBorder.n135Crop.toFixed(3)}`)
+if (blackBorder.label135 !== '135 黑边') fail(`135 黑边选项应仅显示边框名: ${blackBorder.label135}`)
+if (Math.abs(bbRatio(blackBorder.nxpan) - 67 / 26) > 0.02) fail(`XPan 黑边整框预览应 67:26，实际 ${blackBorder.nxpan.w}x${blackBorder.nxpan.h}`)
+if (Math.abs(blackBorder.nxpanCrop - 65 / 24) > 0.02) fail(`XPan 黑边裁剪框应锁 65:24，实际 ${blackBorder.nxpanCrop.toFixed(3)}`)
+if (blackBorder.labelXpan !== 'XPan 黑边') fail(`XPan 黑边选项应仅显示边框名: ${blackBorder.labelXpan}`)
+if (Math.abs(bbRatio(blackBorder.port) - 26 / 67) > 0.02) fail(`XPan 黑边纵向整框应 26:67，实际 ${blackBorder.port.w}x${blackBorder.port.h}`)
+if (Math.abs(blackBorder.portCrop - 24 / 65) > 0.02) fail(`XPan 黑边纵向裁剪框应锁 24:65，实际 ${blackBorder.portCrop.toFixed(3)}`)
+if (Math.abs(bbRatio(blackBorder.restored) - 36.75 / 35) > 0.02) fail(`恢复全齿孔 135 后应 21:20，实际 ${blackBorder.restored.w}x${blackBorder.restored.h}`)
+// 黑边画布长边 = 成像长边 × 整框/成像比：封顶须作用于整框长边（旧实现 1267>1200）
+const bbLong = (p) => Math.max(p.w, p.h)
+for (const [label, p] of [['135 黑边横向', blackBorder.n135], ['XPan 黑边横向', blackBorder.nxpan], ['XPan 黑边纵向', blackBorder.port]]) {
+  if (bbLong(p) > 1201 || bbLong(p) < 1195) fail(`${label}预览长边应封顶 1200 且贴边，实际 ${bbLong(p)}`)
+}
+console.log('✓ 黑边模板 DOM：135 黑边整框 38:26 / 裁剪 3:2，XPan 黑边整框 67:26 / 裁剪 65:24，XPan 纵向 24:65 锁定，横纵预览长边封顶 1200，恢复全孔正常')
+
+// 6) 全屏预览：高清重渲染、点击语义、Esc 关闭、焦点/滚动恢复
+// 固定视口与 DPR，保证用例可复现：1400 长边 > 内联预览 1200 上限，可验证全屏确实按更高分辨率渲染
+await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false })
+await sleep(300)
+const full = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const poll = async (fn, timeout = 6000) => {
+    const start = performance.now()
+    while (performance.now() - start < timeout) {
+      const v = fn()
+      if (v) return v
+      await wait(50)
+    }
+    throw new Error('轮询超时')
+  }
+
+  document.querySelectorAll('.thumb')[1].click() // 3000x4000 竖图（上一段已设为横向 21:20）
+  await wait(1200)
+  const inline = document.querySelector('.preview-canvas')
+  const inlineLong = Math.max(inline?.width ?? 0, inline?.height ?? 0)
+
+  const btn = document.querySelector('button[aria-label="全屏预览"]')
+  btn.focus()
+  btn.click()
+  const overlay = await poll(() => document.querySelector('.preview-overlay'))
+  const canvas = await poll(() => {
+    const c = overlay.querySelector('canvas')
+    return c && c.width > 0 ? c : null
+  })
+  const rect = overlay.getBoundingClientRect()
+  const cw = canvas.width
+  const ch = canvas.height
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const dialogRole = overlay.getAttribute('role')
+  const locked = document.body.style.overflow
+  const inert = document.getElementById('root').inert
+
+  // 焦点陷阱：Tab 后焦点仍应留在遮罩内
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+  await wait(50)
+  const focusTrapOk = overlay.contains(document.activeElement)
+
+  // 点击成品本身不应关闭
+  const stage = overlay.querySelector('.preview-overlay__stage')
+  stage.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  canvas.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  await wait(120)
+  const openAfterCanvasClick = !!document.querySelector('.preview-overlay')
+
+  // 点击遮罩空白处关闭，并恢复 inert / 滚动 / 焦点
+  overlay.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  await wait(300)
+  const closed = !document.querySelector('.preview-overlay')
+  const restored = document.body.style.overflow
+  const inertAfter = document.getElementById('root').inert
+  const focusReturned = document.activeElement === btn
+
+  // 重新打开后 Esc 关闭
+  btn.click()
+  await poll(() => document.querySelector('.preview-overlay'))
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  await wait(300)
+  const closedByEsc = !document.querySelector('.preview-overlay')
+
+  // 空格打开：Esc 关闭后焦点已归还按钮，先 blur 使焦点落 body，再向 window 派发 bubbles 空格
+  document.activeElement.blur()
+  await wait(50)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }))
+  await poll(() => document.querySelector('.preview-overlay'))
+  const spaceOpened = !!document.querySelector('.preview-overlay')
+  // 空格关闭：打开态无论焦点在关闭按钮还是 body，空格都应可靠退出
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }))
+  const startClose = performance.now()
+  while (performance.now() - startClose < 6000 && document.querySelector('.preview-overlay')) await wait(50)
+  const spaceClosed = !document.querySelector('.preview-overlay')
+
+  // guard：焦点在按钮上（此处取「应用至其他图片」）派发空格不得劫持（按钮原生语义优先），遮罩不应出现
+  const focusedBtn = document.querySelector('.panel__actions button')
+  focusedBtn.focus()
+  focusedBtn.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }))
+  await wait(300)
+  const spaceGuardOk = !document.querySelector('.preview-overlay')
+
+  return {
+    inlineLong, cw, ch, vw, vh, dialogRole, locked, inert, focusTrapOk,
+    openAfterCanvasClick, closed, restored, inertAfter, focusReturned, closedByEsc,
+    spaceOpened, spaceClosed, spaceGuardOk,
+    fullW: rect.width, fullH: rect.height,
+  }
+})()`)
+if (full.dialogRole !== 'dialog') fail(`全屏遮罩 role 应为 dialog，实际 ${full.dialogRole}`)
+if (!full.cw || Math.abs(full.cw / full.ch - 36.75 / 35) > 0.02) {
+  fail(`全屏画布比例应 21:20，实际 ${full.cw}x${full.ch}`)
+}
+if (Math.max(full.cw, full.ch) <= full.inlineLong || Math.max(full.cw, full.ch) < 1300) {
+  fail(`全屏应比内联预览（${full.inlineLong}px）更高清，实际 ${full.cw}x${full.ch}`)
+}
+if (full.locked !== 'hidden') fail(`全屏打开时应锁定页面滚动，实际 overflow=${full.locked}`)
+if (!full.inert) fail('全屏打开时应将 #root 设为 inert，阻止 Tab 进入背景')
+if (!full.focusTrapOk) fail('全屏打开时 Tab 不应逃出遮罩')
+if (Math.abs(full.fullW - full.vw) > 1 || Math.abs(full.fullH - full.vh) > 1) {
+  fail(`全屏遮罩应铺满视口，实际 ${full.fullW}x${full.fullH}，视口 ${full.vw}x${full.vh}`)
+}
+if (!full.openAfterCanvasClick) fail('点击成品本身不应关闭全屏')
+if (!full.closed) fail('点击遮罩空白处未关闭全屏')
+if (full.restored !== '' || full.inertAfter) fail(`关闭后应恢复滚动与 inert，实际 overflow=${full.restored}, inert=${full.inertAfter}`)
+if (!full.focusReturned) fail('关闭全屏后焦点未归还「全屏预览」按钮')
+if (!full.closedByEsc) fail('Esc 未关闭全屏预览')
+if (!full.spaceOpened) fail('body 焦点下空格未打开全屏预览')
+if (!full.spaceClosed) fail('打开态空格未关闭全屏预览')
+if (!full.spaceGuardOk) fail('焦点在按钮上时空格被劫持打开了全屏（guard 失效）')
+console.log(`✓ 全屏预览：遮罩 ${Math.round(full.fullW)}x${Math.round(full.fullH)}，画布 ${full.cw}x${full.ch}（内联 ${full.inlineLong}px 长边）、inert/焦点/滚动恢复正确，点击空白与 Esc 均可关闭；空格开/关正常、按钮焦点空格不劫持`)
+
+// 7) 导出压缩：JPG 画质只减小体积、不改像素数；逐张批量导出按张写入目录
+const compress = await evalJS(`(async () => {
+  const { canvasToBlob } = await import('/src/lib/render.ts')
+  const c = document.createElement('canvas')
+  c.width = 480; c.height = 480
+  const ctx = c.getContext('2d')
+  // 随机噪声图：不同画质才会产生明显体积差（纯色图会被编码器同样压缩）
+  const img = ctx.createImageData(c.width, c.height)
+  let seed = 12345
+  for (let i = 0; i < img.data.length; i += 4) {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    img.data[i] = seed & 255
+    img.data[i + 1] = (seed >> 8) & 255
+    img.data[i + 2] = (seed >> 16) & 255
+    img.data[i + 3] = 255
+  }
+  ctx.putImageData(img, 0, 0)
+  const hi = await canvasToBlob(c, 'jpeg', 0.95)
+  const lo = await canvasToBlob(c, 'jpeg', 0.6)
+  const loBmp = await createImageBitmap(lo)
+  const png = await canvasToBlob(c, 'png', 0.6)
+  return { hi: hi.size, lo: lo.size, png: png.size, w: loBmp.width, h: loBmp.height, type: lo.type }
+})()`)
+if (!(compress.lo < compress.hi)) fail(`降低 JPG 画质应减小体积（0.6=${compress.lo}B，0.95=${compress.hi}B）`)
+if (compress.w !== 480 || compress.h !== 480) fail(`JPG 画质变化不应改变像素尺寸，实际 ${compress.w}x${compress.h}`)
+if (compress.type !== 'image/jpeg') fail(`JPG 编码类型错误: ${compress.type}`)
+console.log(`✓ 导出压缩：同一 480x480 图 JPG 画质 95%→${compress.hi}B / 60%→${compress.lo}B，解码后仍为 ${compress.w}x${compress.h}；PNG 仍为无损编码（${compress.png}B）`)
+
+const batch = await evalJS(`(async () => {
+  const { exportAllToDirectory } = await import('/src/lib/export.ts')
+  // 页面内自建真实图片文件：不依赖 store 模块实例（HMR 可能产生独立实例）
+  const mkItem = async (name, w, h, color) => {
+    const c = document.createElement('canvas')
+    c.width = w; c.height = h
+    const x = c.getContext('2d')
+    x.fillStyle = color; x.fillRect(0, 0, w, h)
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+    return {
+      id: name, file: new File([blob], name, { type: 'image/png' }), url: '', name,
+      width: w, height: h, status: 'ready', templateId: 'film-135', orientation: 'auto',
+      crop: { x: 0, y: 0, w: 1, h: 1 },
+    }
+  }
+  const items = [await mkItem('a.png', 800, 600, '#ff0000'), await mkItem('b.png', 600, 800, '#00ff00')]
+  const files = []
+  // 结构化假目录：只验证「逐张写入」链路，不触发真实文件夹选择框
+  const dir = {
+    async getFileHandle(name, options) {
+      return {
+        async createWritable() {
+          return {
+            async write(blob) { files.push({ name, size: blob.size, type: blob.type, create: options?.create }) },
+            async close() { files.push({ name, closed: true }) },
+          }
+        },
+      }
+    },
+  }
+  const progress = []
+  await exportAllToDirectory(items, dir, { format: 'jpeg', scale: 0.3, quality: 0.7 }, (d, t) => progress.push([d, t]))
+  return { files, progress }
+})()`)
+const written = batch.files.filter((f) => f.size)
+if (written.length !== 2) fail(`逐张批量导出应写 2 个文件，实际 ${written.length} 个`)
+if (new Set(written.map((f) => f.name)).size !== 2) fail(`逐张导出文件名应互不重复: ${written.map((f) => f.name).join(',')}`)
+for (const f of written) {
+  if (!f.name.endsWith('.jpg') || f.type !== 'image/jpeg' || f.size <= 0) fail(`逐张导出文件异常: ${JSON.stringify(f)}`)
+}
+if (!written.some((f) => f.name.includes('-p'))) fail(`竖图逐张导出应带 -p 后缀: ${written.map((f) => f.name).join(',')}`)
+if (batch.files.filter((f) => f.closed).length !== 2) fail('逐张导出应逐个关闭写入流')
+if (JSON.stringify(batch.progress.at(-1)) !== '[2,2]') fail(`逐张导出进度错误: ${JSON.stringify(batch.progress)}`)
+console.log(`✓ 逐张批量导出：${written.map((f) => f.name).join(' / ')} 逐个写入并关闭，进度到 2/2`)
+
+// 8) 应用至其他图片：当前图边框套用到其余图片，不改各图朝向；源图裁剪保留；回执与角标
+const applyOthers = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const thumb = (i) => document.querySelectorAll('.thumb')[i]
+  const sel = () => document.querySelector('.panel__control--template select')
+  const setTpl = (id) => {
+    sel().value = id
+    sel().dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  const preview = () => {
+    const p = document.querySelector('.preview-canvas')
+    return { w: p?.width ?? 0, h: p?.height ?? 0 }
+  }
+  const cropRatio = () => {
+    const r = document.querySelector('.cropbox__frame').getBoundingClientRect()
+    return r.width / r.height
+  }
+  const frameW = () => document.querySelector('.cropbox__frame').getBoundingClientRect().width
+  const activeOri = () =>
+    [...document.querySelectorAll('.panel__control--orientation .orientation-picker__btn')].findIndex((b) =>
+      b.classList.contains('is-active'),
+    )
+  const note = () => document.querySelector('.panel__actions-note').textContent
+  const stateOf = async (i) => {
+    thumb(i).click()
+    await wait(900)
+    return { value: sel().value, ori: activeOri() }
+  }
+
+  // 应用前记录其余两张的边框/方向：第二张 135 全孔·横向，第三张 XPan 全孔·自动
+  const before = [await stateOf(1), await stateOf(2)]
+
+  thumb(0).click() // 源图：XPan 全孔 · 横向（800x600）
+  await wait(900)
+  setTpl('film-135-normal') // 本图换成 135 黑边
+  await wait(900)
+  // 缩小源图裁剪框：应用后源图的裁剪必须原样保留
+  const defaultFrameW = frameW()
+  const box = document.querySelector('.cropbox')
+  const rect = document.querySelector('.cropbox__frame').getBoundingClientRect()
+  const opt = (x, y) => ({ bubbles: true, clientX: x, clientY: y, pointerId: 9, pointerType: 'mouse', isPrimary: true })
+  box.dispatchEvent(new PointerEvent('pointerdown', opt(rect.right, rect.bottom)))
+  box.dispatchEvent(new PointerEvent('pointermove', opt(rect.right - 60, rect.bottom - 60)))
+  box.dispatchEvent(new PointerEvent('pointerup', opt(rect.right - 60, rect.bottom - 60)))
+  await wait(400)
+  const sourceCropW = frameW()
+  const idleNote = note()
+
+  document.querySelector('.panel__actions button').click() // 应用至其他图片
+  await wait(900)
+  const receipt = note()
+  const sourceAfter = { value: sel().value, preview: preview(), frameW: frameW() }
+
+  const second = { ...(await stateOf(1)), preview: preview(), crop: cropRatio() }
+  const third = await stateOf(2)
+  // 三张边框已一致：不应再有边框角标
+  const tplBadges = [...document.querySelectorAll('.thumb__meta')].filter((b) => /全孔|黑边/.test(b.textContent)).length
+  return { before, defaultFrameW, sourceCropW, idleNote, receipt, sourceAfter, second, third, tplBadges }
+})()`)
+if (applyOthers.before[0].value !== 'film-135' || applyOthers.before[0].ori !== 1) {
+  fail(`应用前第二张应为 135 全孔·横向，实际 ${JSON.stringify(applyOthers.before[0])}`)
+}
+if (applyOthers.before[1].value !== 'xpan' || applyOthers.before[1].ori !== 0) {
+  fail(`应用前第三张应为 XPan 全孔·自动，实际 ${JSON.stringify(applyOthers.before[1])}`)
+}
+if (!(applyOthers.sourceCropW < applyOthers.defaultFrameW - 10)) fail('源图裁剪框未缩小，无法验证「应用后保留源图裁剪」')
+if (!applyOthers.idleNote.includes('不改各图朝向')) fail(`应用按钮说明应注明不改朝向，实际「${applyOthers.idleNote}」`)
+if (!applyOthers.receipt.includes('已套用到其他 2 张图片')) fail(`应用后应给出回执，实际「${applyOthers.receipt}」`)
+if (applyOthers.sourceAfter.value !== 'film-135-normal') fail(`源图边框不应被改动，实际 ${applyOthers.sourceAfter.value}`)
+if (Math.abs(applyOthers.sourceAfter.frameW - applyOthers.sourceCropW) > 1) {
+  fail(`应用后源图裁剪框应原样保留：${applyOthers.sourceCropW} → ${applyOthers.sourceAfter.frameW}`)
+}
+if (ratioOf(applyOthers.sourceAfter.preview) <= 0 || Math.abs(ratioOf(applyOthers.sourceAfter.preview) - 38 / 26) > 0.02) {
+  fail(`源图（135 黑边·横向）预览应 38:26，实际 ${applyOthers.sourceAfter.preview.w}x${applyOthers.sourceAfter.preview.h}`)
+}
+if (applyOthers.second.value !== 'film-135-normal') fail(`第二张应变为 135 黑边，实际 ${applyOthers.second.value}`)
+if (applyOthers.second.ori !== applyOthers.before[0].ori) {
+  fail(`应用不应改朝向：第二张 ${applyOthers.before[0].ori} → ${applyOthers.second.ori}`)
+}
+if (ratioOf(applyOthers.second.preview) <= 0 || Math.abs(ratioOf(applyOthers.second.preview) - 38 / 26) > 0.02) {
+  fail(`第二张（135 黑边·横向）预览应 38:26，实际 ${applyOthers.second.preview.w}x${applyOthers.second.preview.h}`)
+}
+if (Math.abs(applyOthers.second.crop - 3 / 2) > 0.02) fail(`第二张裁剪框应锁 3:2，实际 ${applyOthers.second.crop.toFixed(3)}`)
+if (applyOthers.third.value !== 'film-135-normal') fail(`第三张应变为 135 黑边，实际 ${applyOthers.third.value}`)
+if (applyOthers.third.ori !== applyOthers.before[1].ori) {
+  fail(`应用不应改朝向：第三张 ${applyOthers.before[1].ori} → ${applyOthers.third.ori}`)
+}
+if (applyOthers.tplBadges !== 0) fail(`三张边框一致后不应再有边框角标，实际 ${applyOthers.tplBadges} 个`)
+console.log(`✓ 应用至其他图片：源图 135 黑边（裁剪保留）→ 其余 2 张同步为 135 黑边，朝向保持横向/自动，回执「${applyOthers.receipt}」`)
+
+// 9) 返回入口 / 继续编辑保留原批次 / 从入口发起新一批（替换确认：取消保留，确认后全部默认为所选边框）
+const roundTrip = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const poll = async (fn, timeout = 6000) => {
+    const start = performance.now()
+    while (performance.now() - start < timeout) {
+      const v = fn()
+      if (v) return v
+      await wait(50)
+    }
+    return null
+  }
+  const onEntry = () => !!document.querySelector('.tpl-grid') && !document.querySelector('.editor')
+  const onEditor = () => !!document.querySelector('.editor') && !document.querySelector('.tpl-grid')
+  const note = () => document.querySelector('.header__note')?.textContent ?? ''
+  const sel = () => document.querySelector('.panel__control--template select')
+  const preview = () => {
+    const p = document.querySelector('.preview-canvas')
+    return { w: p?.width ?? 0, h: p?.height ?? 0 }
+  }
+
+  // 返回入口：批次保留，入口页提示可继续编辑，示例图照常显示
+  document.querySelector('.header button').click()
+  await wait(400)
+  const left = {
+    onEntry: onEntry(),
+    note: note(),
+    samples: await poll(() => ([...document.querySelectorAll('.tpl-card__sample')].every((i) => i.naturalWidth > 0) ? 5 : 0)),
+  }
+  // 继续编辑：原批次与各图边框/裁剪调整原样保留
+  document.querySelector('.header button').click()
+  await wait(1200)
+  const resumed = { onEditor: onEditor(), thumbs: document.querySelectorAll('.thumb').length }
+  document.querySelectorAll('.thumb')[1].click()
+  await wait(900)
+  resumed.secondValue = sel().value
+  resumed.headerButtons = [...document.querySelectorAll('.header button')].map((b) => b.textContent)
+
+  // 再次回到入口，从卡片发起新一批
+  document.querySelector('.header button').click()
+  await wait(400)
+  const input = document.querySelector('.tpl-grid input[type=file]')
+  input.click = () => {} // 无头环境拦截文件选择框
+  const cards = [...document.querySelectorAll('.tpl-card')]
+  const mkFile = async (name, color) => {
+    const c = document.createElement('canvas')
+    c.width = 640; c.height = 480
+    const x = c.getContext('2d')
+    x.fillStyle = color; x.fillRect(0, 0, 640, 480)
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+    return new File([blob], name, { type: 'image/png' })
+  }
+  const pick = async (cardIndex, files) => {
+    cards[cardIndex].click()
+    const dt = new DataTransfer()
+    for (const f of files) dt.items.add(f)
+    input.files = dt.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    await wait(1500)
+  }
+  const fresh = [await mkFile('fresh-a.png', '#ff00ff'), await mkFile('fresh-b.png', '#00ffff')]
+
+  // 取消替换：确认框返回 false → 不动原批次，仍停留在入口页
+  let confirmMessage = ''
+  window.confirm = (msg) => { confirmMessage = msg; return false }
+  await pick(1, fresh)
+  const afterCancel = { onEntry: onEntry(), note: note(), confirmMessage }
+
+  // 确认替换：以所点卡片（XPan 黑边）发起新一批，全部图片默认为该边框
+  window.confirm = () => true
+  await pick(3, fresh)
+  const replaced = {
+    onEditor: onEditor(),
+    thumbs: document.querySelectorAll('.thumb').length,
+    firstValue: sel().value,
+    firstPreview: preview(),
+    badges: [...document.querySelectorAll('.thumb__meta')].map((b) => b.textContent),
+  }
+  document.querySelectorAll('.thumb')[1].click()
+  await wait(900)
+  replaced.secondValue = sel().value
+
+  // 删到只剩一张：应用按钮应禁用
+  document.querySelectorAll('.thumb__remove')[1].click()
+  await wait(500)
+  const lone = {
+    thumbs: document.querySelectorAll('.thumb').length,
+    applyDisabled: document.querySelector('.panel__actions button').disabled,
+    note: document.querySelector('.panel__actions-note').textContent,
+  }
+  return { left, resumed, afterCancel, replaced, lone }
+})()`)
+if (!roundTrip.left.onEntry) fail('点击「返回入口」后应回到入口页')
+if (!roundTrip.left.note.includes('3 张图片')) fail(`入口页应提示正在编辑的图片数，实际「${roundTrip.left.note}」`)
+if (roundTrip.left.samples !== 5) fail(`返回入口后 5 张示例图应正常显示，实际 ${roundTrip.left.samples} 张`)
+if (!roundTrip.resumed.onEditor) fail('点击「继续编辑」后应回到编辑页')
+if (roundTrip.resumed.thumbs !== 3) fail(`继续编辑应保留原批次的 3 张图片，实际 ${roundTrip.resumed.thumbs} 张`)
+if (roundTrip.resumed.secondValue !== 'film-135-normal') {
+  fail(`继续编辑应保留各图边框调整，第二张应为 film-135-normal，实际 ${roundTrip.resumed.secondValue}`)
+}
+if (roundTrip.resumed.headerButtons.join(',') !== '返回入口') fail(`编辑页顶部应只有「返回入口」，实际 ${JSON.stringify(roundTrip.resumed.headerButtons)}`)
+if (!roundTrip.afterCancel.onEntry) fail('取消替换后应仍停留在入口页')
+if (!roundTrip.afterCancel.note.includes('3 张图片')) fail(`取消替换后原批次应保留，实际提示「${roundTrip.afterCancel.note}」`)
+if (!roundTrip.afterCancel.confirmMessage.includes('3 张图片')) fail(`替换确认应说明将替换的图片数，实际「${roundTrip.afterCancel.confirmMessage}」`)
+if (!roundTrip.replaced.onEditor) fail('确认替换并选图后应进入编辑页')
+if (roundTrip.replaced.thumbs !== 2) fail(`新一批应为 2 张图片，实际 ${roundTrip.replaced.thumbs} 张`)
+if (roundTrip.replaced.firstValue !== 'xpan-normal' || roundTrip.replaced.secondValue !== 'xpan-normal') {
+  fail(`新一批应全部默认为入口所选边框 xpan-normal，实际 ${roundTrip.replaced.firstValue} / ${roundTrip.replaced.secondValue}`)
+}
+if (ratioOf(roundTrip.replaced.firstPreview) <= 0 || Math.abs(ratioOf(roundTrip.replaced.firstPreview) - 67 / 26) > 0.02) {
+  fail(`新一批首图（XPan 黑边·横向）预览应 67:26，实际 ${roundTrip.replaced.firstPreview.w}x${roundTrip.replaced.firstPreview.h}`)
+}
+if (roundTrip.replaced.badges.length !== 0) fail(`新一批各图一致，不应有角标，实际 ${JSON.stringify(roundTrip.replaced.badges)}`)
+if (roundTrip.lone.thumbs !== 1 || !roundTrip.lone.applyDisabled) fail(`只剩一张图时「应用至其他图片」应禁用，实际 ${JSON.stringify(roundTrip.lone)}`)
+if (!roundTrip.lone.note.includes('没有其他图片')) fail(`只剩一张图时应有说明，实际「${roundTrip.lone.note}」`)
+console.log('✓ 入口往返：返回入口保留批次（提示 3 张、示例图正常显示）→ 继续编辑保留边框调整；取消替换保留原批次；确认替换后 2 张新图全部默认为入口所选「XPan 黑边」；单图时应用按钮禁用')
+
+// 10) 大师边框2模板：1:1 预览、双滑块实时驱动、边框二隐藏黑线滑块、应用复制模板+滑块值（同模板也复制）、
+//     裁剪标题标注源图锁定比例、应用后调滑块回执失效
+const square = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const thumbs = () => [...document.querySelectorAll('.thumb')]
+  const sel = () => document.querySelector('.panel__control--template select')
+  const setTpl = (id) => {
+    sel().value = id
+    sel().dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  const preview = () => {
+    const p = document.querySelector('.preview-canvas')
+    return { w: p?.width ?? 0, h: p?.height ?? 0 }
+  }
+  const sliders = () => [...document.querySelectorAll('.square-settings input[type=range]')]
+  const setSlider = (el, v) => {
+    // 绕过 React 值跟踪：原生 setter 写值后派发 input
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(el, String(v))
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  const readouts = () => [...document.querySelectorAll('.square-settings__value')].map((s) => s.textContent)
+  const cropRatio = () => {
+    const r = document.querySelector('.cropbox__frame').getBoundingClientRect()
+    return r.width / r.height
+  }
+  const note = () => document.querySelector('.panel__actions-note').textContent
+  const cropTitle = () => document.querySelector('.cropper-wrap').closest('.panel').querySelector('.panel__title').textContent
+
+  // 上一段删到只剩一张：追加一张横图凑齐两张验证「应用至其他图片」
+  const c = document.createElement('canvas')
+  c.width = 900; c.height = 600
+  const cx = c.getContext('2d')
+  cx.fillStyle = '#8844cc'; cx.fillRect(0, 0, 900, 600)
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+  const dt = new DataTransfer()
+  dt.items.add(new File([blob], 'square-probe.png', { type: 'image/png' }))
+  const input = document.querySelector('input[type=file]')
+  input.files = dt.files
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  await wait(1500)
+
+  thumbs()[0].click() // 640x480 横图
+  await wait(900)
+  setTpl('square-line')
+  await wait(1200)
+  const linePreview = preview()
+  const lineSliders = sliders().length
+  const lineReadouts = readouts()
+  const lineCrop = cropRatio()
+  const lineTitle = cropTitle()
+  const w0 = linePreview.w
+  setSlider(sliders()[0], 10) // 白框调厚 → 同成像下画布变大
+  await wait(1200)
+  const marginPreview = preview()
+  const marginReadout = readouts()[0]
+
+  setTpl('square-plain')
+  await wait(1200)
+  const plainPreview = preview()
+  const plainSliders = sliders().length
+  setSlider(sliders()[0], 5)
+  await wait(900)
+
+  document.querySelector('.panel__actions button').click() // 应用至其他图片
+  await wait(900)
+  const receiptNote = note()
+  // 应用后再调白框滑块（模板未变）：回执应失效，避免误导「新滑块值已同步到其他图片」
+  setSlider(sliders()[0], 6)
+  await wait(900)
+  const staleNote = note()
+  thumbs()[1].click()
+  await wait(1200)
+  const otherValue = sel().value
+  const otherMargin = sliders()[0]?.value
+  const otherPreview = preview()
+  const otherOri = [...document.querySelectorAll('.panel__control--orientation .orientation-picker__btn')].findIndex((b) =>
+    b.classList.contains('is-active'),
+  )
+
+  // 同模板再应用：源图白框改 8 后覆盖值仍须同步到已是该模板的图片
+  thumbs()[0].click()
+  await wait(900)
+  setSlider(sliders()[0], 8)
+  await wait(900)
+  document.querySelector('.panel__actions button').click()
+  await wait(900)
+  const receiptAgain = note()
+  thumbs()[1].click()
+  await wait(1200)
+  const sameTplMargin = sliders()[0]?.value
+  return {
+    linePreview, lineSliders, lineReadouts, lineCrop, lineTitle, w0, marginPreview, marginReadout,
+    plainPreview, plainSliders, otherValue, otherMargin, otherPreview, otherOri, sameTplMargin,
+    receiptNote, staleNote, receiptAgain,
+  }
+})()`)
+if (square.linePreview.w !== square.linePreview.h || square.linePreview.w <= 0) {
+  fail(`大师边框1预览应 1:1，实际 ${square.linePreview.w}x${square.linePreview.h}`)
+}
+if (square.lineSliders !== 2) fail(`大师边框1应有两个滑块，实际 ${square.lineSliders}`)
+if (square.lineReadouts.join(',') !== '2.4%,0.45%') fail(`方形默认滑块读数应为 2.4% / 0.45%，实际 ${square.lineReadouts.join(' / ')}`)
+if (Math.abs(square.lineCrop - 4 / 3) > 0.02) fail(`大师边框1横图裁剪框应锁源图比例 4:3，实际 ${square.lineCrop.toFixed(3)}`)
+if (square.lineTitle !== '裁剪（4:3）') fail(`方形模板裁剪面板标题应标注裁剪锁定比例 4:3（源图 640x480），实际「${square.lineTitle}」`)
+if (!(square.marginPreview.w > square.w0)) fail(`白框调厚后画布应变大：${square.w0} → ${square.marginPreview.w}`)
+if (square.marginReadout !== '10.0%') fail(`白框滑块读数应更新为 10.0%，实际 ${square.marginReadout}`)
+if (square.plainPreview.w !== square.plainPreview.h || square.plainPreview.w <= 0) fail(`大师边框2预览应 1:1，实际 ${square.plainPreview.w}x${square.plainPreview.h}`)
+if (square.plainSliders !== 1) fail(`大师边框2应隐藏黑线滑块（仅 1 个），实际 ${square.plainSliders}`)
+if (square.otherValue !== 'square-plain') fail(`应用后其他图应为大师边框2，实际 ${square.otherValue}`)
+if (square.otherMargin !== '5') fail(`应用应复制白框滑块值 5，实际 ${square.otherMargin}`)
+if (square.otherPreview.w !== square.otherPreview.h) fail(`应用后其他图预览应 1:1，实际 ${square.otherPreview.w}x${square.otherPreview.h}`)
+if (square.otherOri !== 0) fail(`应用不应改朝向（新图 auto），实际 index=${square.otherOri}`)
+if (square.sameTplMargin !== '8') fail(`同模板应用也应复制覆盖值 8，实际 ${square.sameTplMargin}`)
+if (!square.receiptNote.includes('已套用到其他 1 张图片')) fail(`方形应用后应给出回执，实际「${square.receiptNote}」`)
+if (square.staleNote.includes('已套用')) fail(`应用后再调白框滑块（模板未变）回执应失效，实际「${square.staleNote}」`)
+if (!square.receiptAgain.includes('已套用到其他 1 张图片')) fail(`再次应用后回执应重新出现，实际「${square.receiptAgain}」`)
+console.log(`✓ 大师边框2：黑线版 1:1 双滑块（默认 2.4%/0.45%）实时驱动画布 ${square.w0}→${square.marginPreview.w}px，白框版隐藏黑线滑块；应用复制模板+滑块值（同模板也复制 5→8），朝向不变；裁剪标题「${square.lineTitle}」，调滑块后回执失效、再应用恢复`)
+
+console.log('冒烟验证全部通过')
+ws.close()
+cleanup()
+process.exit(0)

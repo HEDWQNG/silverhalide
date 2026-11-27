@@ -1,0 +1,45 @@
+{
+  "name": "silverhalide",
+  "productName": "Silverhalide",
+  "version": "0.1.0",
+  "description": "Silverhalide · 创意胶片边框：纯本地图片处理，导入 → 裁剪 → 套边框 → 导出",
+  "author": "silverhalide",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "icon": "node scripts/make-icon.mjs",
+    "package:win": "npm run build && node scripts/build-desktop.mjs && node scripts/package-desktop.mjs",
+    "android:sync": "npm run build && cap sync android",
+    "android:open": "cap open android",
+    "android:icons": "node scripts/make-android-icons.mjs",
+    "android:assets": "capacitor-assets generate --android && npm run android:icons",
+    "desktop:build": "npm run build && node scripts/build-desktop.mjs"
+  },
+  "dependencies": {
+    "@capacitor/app": "^7.1.2",
+    "@capacitor/core": "^7.6.11",
+    "@capacitor/filesystem": "^7.1.9",
+    "@capacitor/share": "^7.0.4",
+    "file-saver": "^2.0.5",
+    "jszip": "^3.10.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^7.6.11",
+    "@types/file-saver": "^2.0.7",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8"
+  }
+}

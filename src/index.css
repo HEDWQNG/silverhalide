@@ -1,0 +1,761 @@
+:root {
+  --bg: #141414;
+  --panel: #1f1f1f;
+  --border: #333;
+  --text: #e8e6e3;
+  --muted: #9a958e;
+  --accent: #e8b04b;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+.app {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 100dvh;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.header__title {
+  margin: 0;
+  font-size: 22px;
+  letter-spacing: 1px;
+  color: var(--accent);
+}
+
+.header__controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.header__note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 入口页 */
+.entry__lead {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.entry__foot {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* 边框类型流式卡片：始终两栏；手机上收紧卡片（见文末 640px 媒体查询） */
+.tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.tpl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  cursor: pointer;
+}
+
+.tpl-card:hover,
+.tpl-card--over {
+  border-color: var(--accent);
+}
+
+.tpl-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 示例图舞台：各卡片等高、成品居中，不同宽高比并排对比 */
+.tpl-card__stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 300px;
+  padding: 12px;
+  background: var(--bg);
+  border-radius: 10px;
+}
+
+.tpl-card__sample {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 3px;
+  /* 黑边成品与深色舞台同色，用一圈淡描边勾出片基轮廓 */
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 6px 24px rgb(0 0 0 / 0.55);
+}
+
+.tpl-card__info {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tpl-card__name {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.tpl-card__ratio {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tpl-card__desc {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tpl-card__cta {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+/* 方向切换（裁剪面板「本图方向」） */
+.orientation-picker {
+  display: flex;
+  gap: 4px;
+  padding: 2px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.orientation-picker__btn {
+  padding: 4px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.orientation-picker__btn.is-active {
+  background: var(--accent);
+  color: #1a1408;
+  font-weight: 600;
+}
+
+/* 导入区 */
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 64px 24px;
+  border: 2px dashed var(--border);
+  border-radius: 14px;
+  color: var(--muted);
+  cursor: pointer;
+  text-align: center;
+  flex: 1;
+}
+
+.dropzone--over {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.dropzone--compact {
+  flex: none;
+  flex-direction: row;
+  padding: 10px;
+  font-size: 13px;
+}
+
+.dropzone__icon {
+  font-size: 32px;
+}
+
+.dropzone--compact .dropzone__icon {
+  font-size: 16px;
+}
+
+.dropzone__hint {
+  font-size: 12px;
+}
+
+/* 编辑区：PC 双栏 / 移动端堆叠 */
+.editor {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+  min-width: 0;
+}
+
+.panel__title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.panel__head .panel__title {
+  margin: 0;
+}
+
+.panel__controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.panel__control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.panel__control-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* 本图边框下拉框 */
+.template-select {
+  max-width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* 裁剪面板操作行：「应用至其他图片」及其说明/回执 */
+.panel__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.panel__actions-note {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.panel__hint {
+  margin: 8px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* 方形边框双滑块（裁剪面板，仅方形模板）：观感同导出栏画质滑块 */
+.square-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.square-settings__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.square-settings__label {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+
+.square-settings__row input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.square-settings__value {
+  min-width: 48px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.cropper-wrap {
+  position: relative;
+  height: 420px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #000;
+  touch-action: none;
+  user-select: none;
+}
+
+/* 自定义裁剪框 */
+.cropbox {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+
+.cropbox__img {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.cropbox__shade {
+  position: absolute;
+  background: rgb(0 0 0 / 0.55);
+  pointer-events: none;
+}
+
+.cropbox__frame {
+  position: absolute;
+  border: 1px solid rgb(255 255 255 / 0.9);
+  pointer-events: none;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+
+.cropbox__grid {
+  position: absolute;
+  background: rgb(255 255 255 / 0.28);
+}
+
+.cropbox__grid--v1,
+.cropbox__grid--v2 {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.cropbox__grid--v1 {
+  left: 33.333%;
+}
+
+.cropbox__grid--v2 {
+  left: 66.666%;
+}
+
+.cropbox__grid--h1,
+.cropbox__grid--h2 {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.cropbox__grid--h1 {
+  top: 33.333%;
+}
+
+.cropbox__grid--h2 {
+  top: 66.666%;
+}
+
+.cropbox__handle {
+  position: absolute;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
+  pointer-events: none;
+}
+
+/* 四边手柄用短条，四角用圆点，区分抓取感 */
+.cropbox__handle--n,
+.cropbox__handle--s {
+  border-radius: 3px;
+}
+
+.cropbox__handle--e,
+.cropbox__handle--w {
+  border-radius: 3px;
+}
+
+.cropbox.is-dragging .cropbox__handle {
+  opacity: 0.8;
+}
+
+.preview-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 420px;
+}
+
+.preview-canvas {
+  max-width: 100%;
+  max-height: 460px;
+  border-radius: 4px;
+  box-shadow: 0 4px 24px rgb(0 0 0 / 0.5);
+}
+
+/* 全屏预览遮罩 */
+.preview-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  background: rgb(8 8 8 / 0.94);
+  cursor: zoom-out;
+}
+
+.preview-overlay__stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  cursor: default;
+}
+
+.preview-overlay__canvas {
+  max-width: calc(100vw - 48px);
+  /* 旧版 Safari 无 dvh：先给 vh 兜底，再覆盖为 dvh */
+  max-height: calc(100vh - 96px);
+  max-height: calc(100dvh - 96px);
+  width: auto;
+  height: auto;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 12px 64px rgb(0 0 0 / 0.75);
+}
+
+.preview-overlay__close {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  width: 40px;
+  height: 40px;
+  border: 1px solid rgb(255 255 255 / 0.25);
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.5);
+  color: #fff;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.preview-overlay__close:hover {
+  background: rgb(255 255 255 / 0.16);
+}
+
+.preview-overlay__hint {
+  margin: 0;
+  font-size: 12px;
+  color: rgb(255 255 255 / 0.55);
+}
+
+/* 缩略图队列 */
+.thumb-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.thumb {
+  position: relative;
+  flex: 0 0 72px;
+  height: 72px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  cursor: pointer;
+  background: var(--panel);
+}
+
+.thumb.is-active {
+  border-color: var(--accent);
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.thumb__badge {
+  position: absolute;
+  inset: auto 0 0 0;
+  background: rgb(180 40 40 / 0.85);
+  color: #fff;
+  font-size: 10px;
+  text-align: center;
+  padding: 2px 0;
+}
+
+.thumb__remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: none;
+}
+
+.thumb:hover .thumb__remove,
+.thumb.is-active .thumb__remove,
+.thumb:focus-within .thumb__remove {
+  display: block;
+}
+
+.thumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 与当前默认不同的边框/方向角标 */
+.thumb__meta {
+  position: absolute;
+  inset: auto 0 0 0;
+  background: rgb(0 0 0 / 0.7);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1.4;
+  text-align: center;
+  padding: 1px 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.thumb__remove:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 导出栏 */
+.export-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+
+.export-bar__format {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.export-bar__format select {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.export-bar__quality {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.export-bar__quality input[type='range'] {
+  width: 140px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.export-bar__quality input[type='range']:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.export-bar__quality-value {
+  min-width: 38px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.export-bar__dims {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.btn {
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1a1408;
+  font-weight: 600;
+}
+
+.btn--small {
+  padding: 7px 12px;
+  font-size: 13px;
+  border-radius: 9px;
+}
+
+.export-bar__error {
+  color: #e57373;
+  font-size: 12px;
+}
+
+.notice {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 24px;
+  color: var(--muted);
+  text-align: center;
+}
+
+@media (max-width: 860px) {
+  .editor {
+    grid-template-columns: 1fr;
+  }
+
+  .cropper-wrap {
+    height: 320px;
+  }
+
+  .preview-wrap {
+    min-height: 0;
+  }
+
+  .header__title {
+    font-size: 18px;
+  }
+
+  .thumb__remove {
+    display: block;
+  }
+
+  /* 移动端放大触控热区，降低方向/边框/全屏按钮误触 */
+  .orientation-picker__btn {
+    padding: 9px 14px;
+  }
+
+  .template-select {
+    padding: 9px 10px;
+  }
+
+  .btn--small {
+    padding: 10px 14px;
+  }
+
+  .preview-overlay__close {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* 手机两列：卡片只有约 140~280px 宽，收紧内边距与字号；
+   舞台不再固定 300px 高，改为随卡片宽度等比变矮（按最高的示例 135 全孔 21:20 定比例） */
+@media (max-width: 640px) {
+  .tpl-grid {
+    gap: 10px;
+  }
+
+  .tpl-card {
+    gap: 8px;
+    padding: 10px;
+    border-radius: 12px;
+  }
+
+  .tpl-card__stage {
+    height: auto;
+    aspect-ratio: 21 / 20;
+    padding: 6px;
+    border-radius: 8px;
+  }
+
+  .tpl-card__ratio,
+  .tpl-card__desc {
+    font-size: 11px;
+  }
+}

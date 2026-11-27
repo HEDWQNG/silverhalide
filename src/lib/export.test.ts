@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest'
+import { cropRatio, outputSize, ratioLabel } from '../templates/geometry'
+import type { ImageItem } from '../store/useStore'
+import { effectiveCrop, itemTemplate, outName, uniqueFileName, zipSuffix } from './export'
+
+/** 构造最小图片项（itemTemplate 只依赖尺寸/边框/方向） */
+function item(
+  width: number,
+  height: number,
+  orientation: ImageItem['orientation'],
+  templateId = 'film-135',
+): ImageItem {
+  return {
+    id: 'test',
+    file: null as unknown as File,
+    url: '',
+    name: 'test.jpg',
+    width,
+    height,
+    status: 'ready',
+    templateId,
+    orientation,
+    crop: { x: 0, y: 0, w: 1, h: 1 },
+  }
+}
+
+describe('itemTemplate 逐图边框与方向', () => {
+  it('auto 按图片自身长短边取比例', () => {
+    expect(ratioLabel(itemTemplate(item(4000, 3000, 'auto')))).toBe('21:20')
+    expect(ratioLabel(itemTemplate(item(3000, 4000, 'auto')))).toBe('20:21')
+  })
+
+  it('手动方向只覆盖该图（同批横竖图各自解析）', () => {
+    const landscape = item(4000, 3000, 'portrait')
+    const portrait = item(3000, 4000, 'landscape')
+    expect(ratioLabel(itemTemplate(landscape))).toBe('20:21')
+    expect(ratioLabel(itemTemplate(portrait))).toBe('21:20')
+  })
+
+  it('逐图边框独立：同批 135 与 XPan 各自解析', () => {
+    expect(ratioLabel(itemTemplate(item(4000, 3000, 'auto', 'film-135')))).toBe('21:20')
+    expect(ratioLabel(itemTemplate(item(4000, 3000, 'auto', 'xpan')))).toBe('13:7')
+    expect(ratioLabel(itemTemplate(item(3000, 4000, 'auto', 'xpan')))).toBe('7:13')
+  })
+})
+
+describe('黑边模板逐图解析（裁剪比例）', () => {
+  it('135 黑边横向 3:2 / 纵向 2:3', () => {
+    expect(ratioLabel(itemTemplate(item(4000, 3000, 'auto', 'film-135-normal')))).toBe('3:2')
+    expect(ratioLabel(itemTemplate(item(3000, 4000, 'auto', 'film-135-normal')))).toBe('2:3')
+  })
+
+  it('XPan 黑边横向 65:24 / 纵向 24:65', () => {
+    expect(ratioLabel(itemTemplate(item(4000, 3000, 'auto', 'xpan-normal')))).toBe('65:24')
+    expect(ratioLabel(itemTemplate(item(3000, 4000, 'auto', 'xpan-normal')))).toBe('24:65')
+  })
+
+  it('手动方向覆盖黑边模板（同批横竖各自解析）', () => {
+    expect(ratioLabel(itemTemplate(item(4000, 3000, 'portrait', 'xpan-normal')))).toBe('24:65')
+    expect(ratioLabel(itemTemplate(item(3000, 4000, 'landscape', 'film-135-normal')))).toBe('3:2')
+  })
+})
+
+describe('方形模板逐图解析（覆盖值物化与命名/尺寸）', () => {
+  it('itemTemplate 物化每图滑块覆盖值（保留 line 开关）', () => {
+    const it = { ...item(4000, 3000, 'auto', 'square-line'), squareSettings: { marginPct: 8, linePct: 1 } }
+    expect(itemTemplate(it).square).toEqual({ marginPct: 8, linePct: 1, line: true })
+  })
+
+  it('无覆盖值用模板默认；胶片模板不受覆盖值影响', () => {
+    expect(itemTemplate(item(4000, 3000, 'auto', 'square-plain')).square).toEqual({ marginPct: 2.4, linePct: 0.45, line: false })
+    const film = { ...item(4000, 3000, 'auto', 'film-135'), squareSettings: { marginPct: 8, linePct: 1 } }
+    expect(itemTemplate(film).square).toBeUndefined()
+  })
+
+  it('方形裁剪比例随源图（横 4:3），整框标签恒 1:1', () => {
+    expect(cropRatio(itemTemplate(item(4000, 3000, 'auto', 'square-line')), 4000, 3000)).toBeCloseTo(4 / 3, 6)
+    expect(ratioLabel(itemTemplate(item(3000, 4000, 'auto', 'square-line')))).toBe('1:1')
+  })
+
+  it('outName：横向沿用模板 id，纵向追加 -p', () => {
+    const landscape = item(4000, 3000, 'auto', 'square-line')
+    const portrait = item(3000, 4000, 'auto', 'square-plain')
+    expect(outName(landscape, itemTemplate(landscape), 'jpeg')).toBe('test_square-line.jpg')
+    expect(outName(portrait, itemTemplate(portrait), 'png')).toBe('test_square-plain-p.png')
+  })
+
+  it('导出尺寸恒 1:1：按裁剪区长边换算（4000×3000 → 4242×4242）', () => {
+    const it = item(4000, 3000, 'auto', 'square-line')
+    const crop = effectiveCrop(it)
+    expect(outputSize(itemTemplate(it), crop.width, 1, crop.height)).toEqual({ w: 4242, h: 4242 })
+  })
+})
+
+describe('outName / zipSuffix 导出命名', () => {
+  it('横向沿用原模板名，纵向追加 -p 以区分同模板横竖产物', () => {
+    const landscape = item(4000, 3000, 'auto', 'film-135')
+    const portrait = item(3000, 4000, 'auto', 'xpan')
+    expect(outName(landscape, itemTemplate(landscape), 'jpeg')).toBe('test_film-135.jpg')
+    expect(outName(portrait, itemTemplate(portrait), 'png')).toBe('test_xpan-p.png')
+  })
+
+  it('zip 后缀：同批模板一致用模板 id，混合标注 mixed', () => {
+    expect(zipSuffix([item(4000, 3000, 'auto', 'film-135'), item(3000, 4000, 'auto', 'film-135')])).toBe('film-135')
+    expect(zipSuffix([item(4000, 3000, 'auto', 'film-135'), item(4000, 3000, 'auto', 'xpan')])).toBe('mixed')
+  })
+})
+
+describe('uniqueFileName 批量导出文件名去重（zip 与逐张落盘共用）', () => {
+  it('无冲突时保持原名', () => {
+    const used = new Set<string>()
+    expect(uniqueFileName(used, 'a_film-135.jpg')).toBe('a_film-135.jpg')
+  })
+
+  it('同名源文件（a.jpg 与 a.png）依次加后缀', () => {
+    const used = new Set<string>(['a_film-135.jpg'])
+    expect(uniqueFileName(used, 'a_film-135.jpg')).toBe('a_film-135_2.jpg')
+    used.add('a_film-135_2.jpg')
+    expect(uniqueFileName(used, 'a_film-135.jpg')).toBe('a_film-135_3.jpg')
+  })
+
+  it('后缀保留扩展名', () => {
+    const used = new Set<string>(['photo_xpan.png'])
+    expect(uniqueFileName(used, 'photo_xpan.png')).toBe('photo_xpan_2.png')
+  })
+
+  it('跳过已被占用的后缀序号', () => {
+    const used = new Set<string>(['a_film-135.jpg', 'a_film-135_2.jpg'])
+    expect(uniqueFileName(used, 'a_film-135.jpg')).toBe('a_film-135_3.jpg')
+  })
+})
+
+describe('effectiveCrop 裁剪区解析', () => {
+  it('已解码图片：归一化裁剪换算为源图像素', () => {
+    const ready = item(4000, 3000, 'auto', 'film-135-normal')
+    ready.crop = { x: 0.1, y: 0.2, w: 0.5, h: 0.5 }
+    expect(effectiveCrop(ready)).toEqual({ x: 400, y: 600, width: 2000, height: 1500 })
+  })
+
+  it('尺寸缺失（unsupported 0×0）快速失败，不产出退化裁剪', () => {
+    const bad = { ...item(0, 0, 'auto'), status: 'unsupported' as const }
+    expect(() => effectiveCrop(bad)).toThrow(/尺寸缺失/)
+  })
+
+  it('仅高度缺失同样快速失败', () => {
+    expect(() => effectiveCrop(item(4000, 0, 'auto'))).toThrow(/尺寸缺失/)
+  })
+})

@@ -1,0 +1,110 @@
+import type { FilmTemplate } from './types'
+
+/**
+ * KS-1866 标准齿孔（135 规格胶片通用）。
+ * 真实齿孔为竖向长条：1.98mm 宽 × 2.79mm 高，
+ * 竖直侧边平直，上下边为外凸浅圆弧（弧高约 0.4mm），不是圆角矩形。
+ */
+const KS_1866 = {
+  w: 1.98,
+  h: 2.79,
+  pitch: 4.75,
+  arcRise: 0.4,
+  edgeMargin: 2.0,
+}
+
+/** 135 全孔：36.75×35mm 成像铺满含齿孔区（1.05:1 = 21:20），白孔叠成像，每帧 8 孔 */
+export const FILM_135: FilmTemplate = {
+  id: 'film-135',
+  name: '135 全孔',
+  shortName: '135 全孔',
+  frame: { w: 36.75, h: 35 },
+  perf: { ...KS_1866, count: 8 },
+  holeFill: '#ffffff',
+  orientation: 'landscape',
+}
+
+/** XPan 全孔：65×35mm 成像铺满含齿孔区（13:7），白孔叠成像，每帧约 13 孔 */
+export const XPAN: FilmTemplate = {
+  id: 'xpan',
+  name: 'XPan 全孔',
+  shortName: 'XPan 全孔',
+  frame: { w: 65, h: 35 },
+  perf: { ...KS_1866, count: 13 },
+  holeFill: '#ffffff',
+  orientation: 'landscape',
+}
+
+/**
+ * 135 黑边（黑底外裁孔）：36×24mm 标准 3:2 成像，整框 38×26mm
+ * （左右各 1mm 黑边、上下 1.0mm 黑带，四边等厚；孔→画面留黑 ≈0.41mm），每帧 8 孔，无边字。
+ * 齿孔外裁样式（参考 ex2.jpg）：孔排外移 2.2mm 被画布裁切，仅露内侧 0.59mm。
+ * 整框高为风格化比例（以 ex2 裁切扫描校准为基准，按用户要求黑带 1.0mm 等于侧黑边），非物理 35mm 片高。
+ */
+export const FILM_135_NORMAL: FilmTemplate = {
+  id: 'film-135-normal',
+  name: '135 黑边',
+  shortName: '135 黑边',
+  frame: { w: 38, h: 26 },
+  imageArea: { w: 36, h: 24 },
+  perf: { ...KS_1866, count: 8, edgeCut: 2.2 },
+  holeFill: '#ffffff',
+  baseFill: '#000',
+  orientation: 'landscape',
+}
+
+/**
+ * XPan 黑边（黑底外裁孔）：65×24mm 宽幅成像，整框 67×26mm（上下 1.0mm 黑带，四边等厚），每帧 14 孔，无边字。
+ * 齿孔外裁样式同 135 黑边（参考 ex2.jpg）：孔排外移 2.2mm，仅露内侧 0.59mm，孔→画面留黑 ≈0.41mm。
+ * 孔排总长 (14-1)×4.75+1.98 = 63.73mm < 67mm，居中后端孔完整，端留黑 1.635mm（< 孔宽 1.98mm）；
+ * 纵向时孔排沿 67mm 轴，上下端留黑同样 1.635mm。
+ */
+export const XPAN_NORMAL: FilmTemplate = {
+  id: 'xpan-normal',
+  name: 'XPan 黑边',
+  shortName: 'XPan 黑边',
+  frame: { w: 67, h: 26 },
+  imageArea: { w: 65, h: 24 },
+  perf: { ...KS_1866, count: 14, edgeCut: 2.2 },
+  holeFill: '#ffffff',
+  baseFill: '#000',
+  orientation: 'landscape',
+}
+
+/** 方形滑块上限（占画布边长百分比）：UI 滑块范围与 store 钳制共用 */
+export const SQUARE_MARGIN_MAX = 20
+export const SQUARE_LINE_MAX = 2
+
+/**
+ * 大师边框1（边框一，方形黑线）：1:1 白框 + 图片边缘黑色线条，无齿孔无边字。
+ * 默认值按 ex4.jpg 实测校准：窄白边（长边两端）2.4%、黑线 0.45%；
+ * 宽白边由图片比例自动导出（3:2 时约 17.3%）。
+ */
+export const SQUARE_LINE: FilmTemplate = {
+  id: 'square-line',
+  name: '大师边框1',
+  shortName: '大师边框1',
+  frame: { w: 1, h: 1 },
+  holeFill: '#ffffff',
+  orientation: 'landscape',
+  square: { marginPct: 2.4, linePct: 0.45, line: true },
+}
+
+/** 大师边框2（边框二，方形白框）：与大师边框1唯一区别 = 图片边缘无黑色线条 */
+export const SQUARE_PLAIN: FilmTemplate = {
+  id: 'square-plain',
+  name: '大师边框2',
+  shortName: '大师边框2',
+  frame: { w: 1, h: 1 },
+  holeFill: '#ffffff',
+  orientation: 'landscape',
+  square: { marginPct: 2.4, linePct: 0.45, line: false },
+}
+
+export const TEMPLATES: FilmTemplate[] = [FILM_135, XPAN, FILM_135_NORMAL, XPAN_NORMAL, SQUARE_LINE, SQUARE_PLAIN]
+
+export function getTemplate(id: string): FilmTemplate {
+  const t = TEMPLATES.find((t) => t.id === id)
+  if (!t) throw new Error(`未知模板: ${id}`)
+  return t
+}

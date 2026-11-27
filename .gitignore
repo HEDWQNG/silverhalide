@@ -1,0 +1,21 @@
+.claude
+dist/
+node_modules/
+.tmp-shots/
+
+# Capacitor / Android：构建产物与同步副本由 android/.gitignore 负责，这里挡签名文件与冗余启动图
+*.jks
+*.keystore
+
+# 冗余的夜间启动图：resources/splash.png 与 splash-dark.png 内容一致，
+# 生成的 -night 变体与日间版本逐字节相同，夜间模式自动回退日间资源。
+# 由 `npm run android:assets` 生成，不提交。日间 splash 仍必须提交（styles.xml 硬引用）。
+android/app/src/main/res/drawable-night/
+android/app/src/main/res/drawable-*-night-*/
+
+# 桌面端构建产物（build/ 与 desktop/*.cs/*.nsi 是源，需提交）
+release/
+desktop/out/
+
+# 临时自检/截图目录
+.tmp-*/

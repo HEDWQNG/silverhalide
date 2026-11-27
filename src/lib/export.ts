@@ -1,0 +1,214 @@
+import JSZip from 'jszip'
+import type { FilmTemplate, Rect } from '../templates/types'
+import { orientTemplate, resolveOrientation, withSquareSettings } from '../templates/geometry'
+import { getTemplate } from '../templates/presets'
+import { normToPixels } from './crop'
+import { canvasToBlob, renderFramed } from './render'
+import { saveOutput } from './save'
+import type { ImageItem } from '../store/useStore'
+
+/** 预览渲染长边（预览独立于导出比例） */
+export const PREVIEW_MAX_EDGE = 1200
+/** 导出比例：固定 1，按裁剪区原始像素导出（不再提供缩放滑块） */
+export const EXPORT_SCALE = 1
+/** 逐张下载之间的间隔：给浏览器逐个处理下载的时间，降低被合并/丢弃的概率 */
+const DOWNLOAD_GAP_MS = 300
+
+export type ExportFormat = 'jpeg' | 'png'
+/** 批量输出方式：逐张落盘（文件夹/逐个下载）或打包 ZIP */
+export type BatchMode = 'files' | 'zip'
+
+export interface ExportOptions {
+  format: ExportFormat
+  /** 输出比例：固定 1（按裁剪区原始像素导出），保留参数以备将来扩展 */
+  scale: number
+  /** JPG 编码质量 0.5..1；PNG 无损，忽略该值。压缩只减体积，不改像素数 */
+  quality: number
+}
+
+/** 取裁剪区（源图像素）；调用方须保证图片已解码（status==='ready'），尺寸缺失快速失败 */
+export function effectiveCrop(item: ImageItem): Rect {
+  if (!item.width || !item.height) {
+    throw new Error(`图片尺寸缺失，无法计算裁剪区：${item.name}`)
+  }
+  return normToPixels(item.crop, item.width, item.height)
+}
+
+function extName(format: ExportFormat): string {
+  return format === 'jpeg' ? 'jpg' : 'png'
+}
+
+/** 导出文件名：源文件名 + 模板 id；纵向追加 -p，区分同模板下的横/竖产物 */
+export function outName(item: ImageItem, template: FilmTemplate, format: ExportFormat): string {
+  const base = item.name.replace(/\.[^.]+$/, '')
+  const portrait = template.orientation === 'portrait' ? '-p' : ''
+  return `${base}_${template.id}${portrait}.${extName(format)}`
+}
+
+/** 批量导出 zip 名后缀：同批模板一致时用模板 id，混合时标注 mixed */
+export function zipSuffix(items: ImageItem[]): string {
+  const kinds = new Set(items.map((i) => i.templateId))
+  return kinds.size === 1 ? [...kinds][0] : 'mixed'
+}
+
+/** 按 item 自身边框与方向解析最终片框（批量导出逐张解析，支持混合边框/横竖图）；方形滑块覆盖值一并物化 */
+export function itemTemplate(item: ImageItem): FilmTemplate {
+  const t = orientTemplate(getTemplate(item.templateId), resolveOrientation(item.orientation, item.width, item.height))
+  return withSquareSettings(t, item.squareSettings)
+}
+
+/** 批量导出只处理已解码图片；没有可用图片快速失败 */
+function readyItems(items: ImageItem[]): ImageItem[] {
+  const ready = items.filter((i) => i.status === 'ready')
+  if (!ready.length) throw new Error('没有可导出的图片')
+  return ready
+}
+
+/** 按导出比例渲染单张（解码原始文件，用完即释放） */
+async function renderFull(
+  item: ImageItem,
+  template: FilmTemplate,
+  scale: number,
+): Promise<HTMLCanvasElement> {
+  const crop = effectiveCrop(item)
+  if ('createImageBitmap' in window) {
+    try {
+      // 显式应用 EXIF 方向，与 decodeSize/预览 <img> 一致
+      const bmp = await createImageBitmap(item.file, { imageOrientation: 'from-image' })
+      try {
+        return renderFramed(bmp, crop, template, { scale })
+      } finally {
+        bmp.close()
+      }
+    } catch {
+      // 该格式 createImageBitmap 无法解码（如 SVG）时回退到 <img>，与 decodeSize 行为一致
+    }
+  }
+  // 独立 objectURL：不依赖 item.url（导出期间缩略图移除会撤销它）
+  const url = URL.createObjectURL(item.file)
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image()
+      el.onload = () => resolve(el)
+      el.onerror = () => reject(new Error('图片加载失败'))
+      el.src = url
+    })
+    return renderFramed(img, crop, template, { scale })
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/** 渲染并编码单张（JPG 质量只影响体积，像素尺寸由 scale 与裁剪区决定） */
+async function renderBlob(
+  item: ImageItem,
+  template: FilmTemplate,
+  opts: ExportOptions,
+): Promise<Blob> {
+  const canvas = await renderFull(item, template, opts.scale)
+  return canvasToBlob(canvas, opts.format, opts.quality)
+}
+
+/** 批量导出文件名去重：同名源文件（如 a.jpg 与 a.png）避免 zip 条目 / 落盘文件互相覆盖 */
+export function uniqueFileName(used: Set<string>, name: string): string {
+  if (!used.has(name)) return name
+  const dot = name.lastIndexOf('.')
+  const base = dot > 0 ? name.slice(0, dot) : name
+  const ext = dot > 0 ? name.slice(dot) : ''
+  let n = 2
+  while (used.has(`${base}_${n}${ext}`)) n++
+  return `${base}_${n}${ext}`
+}
+
+/** 导出当前单张 */
+export async function exportSingle(item: ImageItem, opts: ExportOptions): Promise<void> {
+  const t = itemTemplate(item)
+  const blob = await renderBlob(item, t, opts)
+  await saveOutput(blob, outName(item, t, opts.format))
+}
+
+/** 批量导出：串行渲染打包 zip，避免内存峰值；逐张按自身边框/方向旋转模板 */
+export async function exportAll(
+  items: ImageItem[],
+  opts: ExportOptions,
+  onProgress: (done: number, total: number) => void,
+): Promise<void> {
+  const ready = readyItems(items)
+  const zip = new JSZip()
+  const used = new Set<string>()
+  for (let i = 0; i < ready.length; i++) {
+    const t = itemTemplate(ready[i])
+    const blob = await renderBlob(ready[i], t, opts)
+    const name = uniqueFileName(used, outName(ready[i], t, opts.format))
+    used.add(name)
+    zip.file(name, blob)
+    onProgress(i + 1, ready.length)
+  }
+  const zipBlob = await zip.generateAsync({ type: 'blob' })
+  await saveOutput(zipBlob, `silverhalide_${zipSuffix(ready)}_${Date.now()}.zip`)
+}
+
+/** File System Access API 的目录选择器不在标准 DOM 类型里，按可选能力探测 */
+interface DirectoryPickerWindow extends Window {
+  showDirectoryPicker?: (options?: { mode?: 'read' | 'readwrite' }) => Promise<FileSystemDirectoryHandle>
+}
+
+/** 浏览器是否支持「选择文件夹」逐张落盘（桌面 Chromium 系；移动端与 Firefox 通常不支持） */
+export function canPickDirectory(): boolean {
+  return typeof window !== 'undefined' && typeof (window as DirectoryPickerWindow).showDirectoryPicker === 'function'
+}
+
+/** 拉起目录选择器；用户取消返回 null（不算失败） */
+export async function pickDirectory(): Promise<FileSystemDirectoryHandle | null> {
+  const pick = (window as DirectoryPickerWindow).showDirectoryPicker
+  if (!pick) return null
+  try {
+    return await pick.call(window, { mode: 'readwrite' })
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') return null
+    throw e
+  }
+}
+
+/** 批量导出：逐张渲染后写入用户选定的文件夹（支持该 API 时优先使用，无多文件下载拦截） */
+export async function exportAllToDirectory(
+  items: ImageItem[],
+  dir: FileSystemDirectoryHandle,
+  opts: ExportOptions,
+  onProgress: (done: number, total: number) => void,
+): Promise<void> {
+  const ready = readyItems(items)
+  const used = new Set<string>()
+  for (let i = 0; i < ready.length; i++) {
+    const t = itemTemplate(ready[i])
+    const blob = await renderBlob(ready[i], t, opts)
+    const name = uniqueFileName(used, outName(ready[i], t, opts.format))
+    used.add(name)
+    // 同名已存在时 create:true 取回原句柄，createWritable 默认截断覆盖
+    const handle = await dir.getFileHandle(name, { create: true })
+    const writable = await handle.createWritable()
+    await writable.write(blob)
+    await writable.close()
+    onProgress(i + 1, ready.length)
+  }
+}
+
+/** 批量导出：逐张触发浏览器下载（不支持目录选择时的回退；可能需允许“下载多个文件”） */
+export async function exportAllDownloads(
+  items: ImageItem[],
+  opts: ExportOptions,
+  onProgress: (done: number, total: number) => void,
+): Promise<void> {
+  const ready = readyItems(items)
+  const used = new Set<string>()
+  for (let i = 0; i < ready.length; i++) {
+    const t = itemTemplate(ready[i])
+    const blob = await renderBlob(ready[i], t, opts)
+    const name = uniqueFileName(used, outName(ready[i], t, opts.format))
+    used.add(name)
+    await saveOutput(blob, name)
+    onProgress(i + 1, ready.length)
+    // 连续触发下载：留出浏览器处理间隔，降低被批量下载策略合并/丢弃的概率
+    if (i < ready.length - 1) await new Promise((r) => setTimeout(r, DOWNLOAD_GAP_MS))
+  }
+}

@@ -1,0 +1,153 @@
+import { useState } from 'react'
+import { outputSize } from '../templates/geometry'
+import {
+  canPickDirectory,
+  effectiveCrop,
+  EXPORT_SCALE,
+  exportAll,
+  exportAllDownloads,
+  exportAllToDirectory,
+  exportSingle,
+  itemTemplate,
+  pickDirectory,
+  type BatchMode,
+  type ExportFormat,
+} from '../lib/export'
+import { DEFAULT_JPEG_QUALITY, MIN_JPEG_QUALITY } from '../lib/render'
+import { isNativeApp } from '../lib/platform'
+import { useSelectedItem, useStore } from '../store/useStore'
+
+export function ExportBar() {
+  const items = useStore((s) => s.items)
+  const exporting = useStore((s) => s.exporting)
+  const setExporting = useStore((s) => s.setExporting)
+  const selected = useSelectedItem()
+  const [format, setFormat] = useState<ExportFormat>('jpeg')
+  const [quality, setQuality] = useState(DEFAULT_JPEG_QUALITY)
+  // 原生壳没有目录选择器，也没有下载管理器：批量只能打包 ZIP，再经分享面板落盘
+  const native = isNativeApp()
+  const [batchMode, setBatchMode] = useState<BatchMode>(native ? 'zip' : 'files')
+  const [singleBusy, setSingleBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const readyCount = items.filter((i) => i.status === 'ready').length
+  // 单张导出同样上锁：防止双击并发渲染/重复下载，及导出期间改动控件
+  const busy = exporting !== null || singleBusy
+  const qualityPct = Math.round(quality * 100)
+  const dirSupported = canPickDirectory()
+
+  // 选中图的导出像素尺寸（固定 100%，即裁剪区原始像素；按该图自身边框/方向换算整框，方形按裁剪区长边）
+  const selectedTemplate = selected ? itemTemplate(selected) : null
+  const selectedCrop = selected && selected.status === 'ready' ? effectiveCrop(selected) : null
+  const dims =
+    selectedCrop && selectedTemplate
+      ? outputSize(selectedTemplate, selectedCrop.width, EXPORT_SCALE, selectedCrop.height)
+      : null
+
+  const opts = { format, scale: EXPORT_SCALE, quality }
+
+  const runSingle = async () => {
+    if (busy || !selected || selected.status !== 'ready') return
+    setError('')
+    setSingleBusy(true)
+    try {
+      await exportSingle(selected, opts)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '导出失败')
+    } finally {
+      setSingleBusy(false)
+    }
+  }
+
+  const runAll = async () => {
+    if (busy) return
+    setError('')
+    // 逐张保存：先让用户选目标文件夹（取消则什么也不做）
+    let dir: FileSystemDirectoryHandle | null = null
+    if (batchMode === 'files' && dirSupported) {
+      try {
+        dir = await pickDirectory()
+      } catch (e) {
+        setError(e instanceof Error ? e.message : '无法选择文件夹')
+        return
+      }
+      if (!dir) return
+    }
+    setExporting({ done: 0, total: readyCount })
+    const onProgress = (done: number, total: number) => setExporting({ done, total })
+    try {
+      if (batchMode === 'zip') await exportAll(items, opts, onProgress)
+      else if (dir) await exportAllToDirectory(items, dir, opts, onProgress)
+      else await exportAllDownloads(items, opts, onProgress)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '导出失败')
+    } finally {
+      setExporting(null)
+    }
+  }
+
+  const batchLabel = batchMode === 'zip' ? 'ZIP 压缩包' : dirSupported ? '逐张保存到文件夹' : '逐张下载'
+
+  return (
+    <div className="export-bar">
+      <label className="export-bar__format">
+        格式
+        <select value={format} onChange={(e) => setFormat(e.target.value as ExportFormat)} disabled={busy}>
+          <option value="jpeg">JPG</option>
+          <option value="png">PNG</option>
+        </select>
+      </label>
+      {format === 'jpeg' && (
+        <label className="export-bar__quality" title="只压缩文件体积，不改变输出像素尺寸">
+          画质
+          <input
+            type="range"
+            min={Math.round(MIN_JPEG_QUALITY * 100)}
+            max={100}
+            step={5}
+            value={qualityPct}
+            onChange={(e) => setQuality(Number(e.target.value) / 100)}
+            disabled={busy}
+            aria-label="JPG 编码质量百分比"
+          />
+          <span className="export-bar__quality-value">{qualityPct}%</span>
+        </label>
+      )}
+      {dims && (
+        <span className="export-bar__dims">
+          当前图 {dims.w}×{dims.h}px
+        </span>
+      )}
+      {native ? (
+        <span className="export-bar__dims" title="安卓端批量导出打包为一个 ZIP，保存时在系统面板里选择相册或文件">
+          批量：ZIP 压缩包
+        </span>
+      ) : (
+        <label className="export-bar__format">
+          批量方式
+          <select
+            value={batchMode}
+            onChange={(e) => setBatchMode(e.target.value as BatchMode)}
+            disabled={busy}
+            aria-label="批量导出方式"
+          >
+            <option value="files">{dirSupported ? '逐张保存到文件夹' : '逐张下载'}</option>
+            <option value="zip">打包为 ZIP</option>
+          </select>
+        </label>
+      )}
+      <button className="btn" onClick={runSingle} disabled={busy || !selected || selected.status !== 'ready'}>
+        导出当前
+      </button>
+      <button
+        className="btn btn--primary"
+        onClick={runAll}
+        disabled={busy || readyCount === 0}
+        title={`批量导出：${batchLabel}`}
+      >
+        {exporting ? `导出中 ${exporting.done}/${exporting.total}` : `批量导出（${readyCount}）`}
+      </button>
+      {error && <span className="export-bar__error">{error}</span>}
+    </div>
+  )
+}
