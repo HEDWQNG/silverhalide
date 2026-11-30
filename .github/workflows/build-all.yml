@@ -26,6 +26,9 @@ jobs:
       - run: node scripts/make-icon.mjs
       - run: npm test
       - run: npm run build
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+        continue-on-error: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
@@ -100,7 +103,7 @@ jobs:
           name: Silverhalide-Windows-Setup-EXE
           path: release/Silverhalide-Setup-*.exe
 
-  # 4) Android APK（Capacitor 7 + Gradle + JDK 21）
+  # 4) Android APK（直接复用 ubuntu-latest 预置的 ANDROID_HOME + JDK 21）
   build-android:
     name: Android APK
     runs-on: ubuntu-latest
@@ -110,18 +113,23 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
       - run: npm ci
-      - name: Build Android APK
+      - name: Accept Android SDK Licenses & Build APK
         run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_DIR"
+          export ANDROID_SDK_ROOT="$SDK_DIR"
+          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          fi
           node scripts/make-icon.mjs
           npm run android:sync
           chmod +x android/gradlew
-          cd android && ./gradlew assembleDebug
+          cd android && ./gradlew assembleDebug --no-daemon
           mkdir -p ../release
           cp app/build/outputs/apk/debug/*.apk ../release/
       - uses: actions/upload-artifact@v4
@@ -129,21 +137,43 @@ jobs:
           name: Silverhalide-Android-APK
           path: release/*.apk
 
-  # 5) 推送 v* 标签时自动创建 GitHub Release 并挂载三端安装包
+  # 5) 每次推送到 main 或推送 v* 标签时，自动创建/更新 GitHub Release 并挂载三端安装包
   release:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      always() &&
+      (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch') &&
+      (needs.build-macos.result == 'success' || needs.build-windows.result == 'success' || needs.build-android.result == 'success')
     needs: [build-macos, build-windows, build-android]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Resolve Release Tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            VER=$(node -p "require('./package.json').version")
+            TAG="v${VER}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Silverhalide ${{ steps.meta.outputs.tag }}（macOS / Windows / Android 全平台安装包）
+          body: |
+            ### 📥 安装包下载（免登录直链）
+            - **macOS（Apple M1~M4 + Intel 通用）**：下载 `Silverhalide-macOS.dmg`，拖入 `Applications` 即可（首次打开若遇拦截，双击 DMG 内的 `解除首次打开拦截.command`）。
+            - **Windows（Win10 / Win11）**：下载 `Silverhalide-Setup-*.exe` 双击安装（约 2MB）。
+            - **Android（安卓手机/平板）**：下载 `Silverhalide-*.apk` 安装。
+            - **iPhone / iPad（免安装离线 PWA）**：用 Safari 打开 **https://hedwqng.github.io/silverhalide/** → 点击底部分享按钮 → **「添加到主屏幕」**。
           files: |
             artifacts/Silverhalide-macOS.dmg
             artifacts/Silverhalide-Setup-*.exe
             artifacts/*.apk
-          generate_release_notes: true
+          fail_on_unmatched_files: false
