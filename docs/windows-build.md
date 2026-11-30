@@ -102,7 +102,7 @@ npm run package:win
 
 1. `npm run build` —— 前端编译到 `dist/`
 2. `node scripts/build-desktop.mjs` —— 编译 C# 宿主并组装到 `desktop/out/`
-3. `node scripts/package-desktop.mjs` —— 用 NSIS 打成安装包
+3. `node scripts/package-desktop.mjs` —— 用 NSIS 打成安装包，并删除 `release/` 下的旧版本安装包（只保留当前版本）
 
 中间想单独跑某一步：
 
@@ -156,7 +156,7 @@ GUI 程序的 stdout 不可见，所以结果写文件再断言。
 静默（在 **cmd.exe** 里执行，别用 Git Bash，原因见「常见问题」）：
 
 ```cmd
-release\Silverhalide-Setup-0.1.0.exe /S
+release\Silverhalide-Setup-0.1.2.exe /S
 dir "%LOCALAPPDATA%\Programs\Silverhalide"
 ```
 
@@ -205,7 +205,7 @@ NSIS 的 `/D=` 必须是**最后一个参数、不加引号**，且**不能在 G
 bash 会把反斜杠转义掉，路径随即错乱。正确做法是在 cmd.exe 里执行：
 
 ```cmd
-Silverhalide-Setup-0.1.0.exe /S /D=C:\Users\Administrator\AppData\Local\Programs\Silverhalide
+Silverhalide-Setup-0.1.2.exe /S /D=C:\Users\Administrator\AppData\Local\Programs\Silverhalide
 ```
 
 不传 `/D` 则装到默认的 `%LOCALAPPDATA%\Programs\Silverhalide`，这也是最省事的自动化方式。

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  COLOR_WALK,
   FILM_135,
   FILM_135_NORMAL,
+  GALLERY_TEMPLATES,
   SQUARE_LINE,
   SQUARE_LINE_MAX,
   SQUARE_MARGIN_MAX,
@@ -456,6 +458,16 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
     expect(TEMPLATES).toHaveLength(6)
     expect(FILM_135_NORMAL.baseFill).toBe('#000')
     expect(XPAN_NORMAL.baseFill).toBe('#000')
+  })
+
+  it('Color Walk 登记在画廊但不在胶片模板列表（独立编辑页）', () => {
+    expect(getTemplate('color-walk')).toBe(COLOR_WALK)
+    expect(COLOR_WALK.poster).toEqual({ w: 1000, h: 1400 })
+    expect(COLOR_WALK.perf).toBeUndefined()
+    // 输出画幅动态变化；frame/poster 的 1400 仅作入口卡片占位，不参与成品比例
+    expect(GALLERY_TEMPLATES).toHaveLength(7)
+    expect(GALLERY_TEMPLATES).toContain(COLOR_WALK)
+    expect(TEMPLATES).not.toContain(COLOR_WALK)
   })
 
   it('四模板命名：格式×风格两轴、简洁无歧义（id 不变，导出文件名稳定）', () => {

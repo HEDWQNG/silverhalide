@@ -6,7 +6,7 @@
 
 | 项 | 值 |
 |---|---|
-| 产物 | `android/app/build/outputs/apk/debug/app-debug.apk`，约 **6 MB** |
+| 产物 | `android/app/build/outputs/apk/debug/Silverhalide-<版本>.apk`，约 **6 MB** |
 | 包名 / 应用名 | `com.silverhalide.app` / Silverhalide |
 | 一条命令 | `npm run android:sync && cd android && ./gradlew assembleDebug` |
 | 硬性要求 | **JDK 21** + Android SDK 35 + Gradle 8.11.1 |
@@ -152,19 +152,23 @@ cd android
 ./gradlew assembleDebug          # Windows: gradlew.bat assembleDebug
 ```
 
-产物：`android/app/build/outputs/apk/debug/app-debug.apk`
+产物：`android/app/build/outputs/apk/debug/Silverhalide-0.1.2.apk`
+
+产物名由 [android/app/build.gradle](../android/app/build.gradle) 的 `applicationVariants` 统一生成
+`Silverhalide-<版本>.apk`（版本取自 `versionName`），与 Windows 安装包 `Silverhalide-Setup-<版本>.exe` 保持一致。
+`assembleDebug` / `assembleRelease` 执行前会自动删除同目录下的旧版本 APK，只保留当前版本。
 
 安装到真机：
 
 ```bash
 adb devices                      # 先确认设备已连接
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb install -r android/app/build/outputs/apk/debug/Silverhalide-0.1.2.apk
 ```
 
 校验产物（`aapt` 在 `build-tools/35.0.0/` 下）：
 
 ```bash
-aapt dump badging android/app/build/outputs/apk/debug/app-debug.apk | grep -E "^package|application-label"
+aapt dump badging android/app/build/outputs/apk/debug/Silverhalide-0.1.2.apk | grep -E "^package|application-label"
 # package: name='com.silverhalide.app' ... / application-label:'Silverhalide'
 ```
 
@@ -210,8 +214,13 @@ npm run android:sync && cd android && ./gradlew assembleDebug --no-daemon
 WebView 没有下载管理器，`file-saver` 的 blob 下载不会落盘。按运行环境分流（[src/lib/save.ts](../src/lib/save.ts)）：
 
 - **浏览器**：`file-saver` 正常下载
-- **Android 壳**：渲染结果写入应用缓存（[src/lib/nativeSave.ts](../src/lib/nativeSave.ts)），再拉起系统分享面板，选「保存到相册」即可
-- 因为逐张分享会反复弹面板，原生下批量导出固定为 ZIP
+- **Android 壳**：渲染结果先写入应用缓存（[src/lib/nativeSave.ts](../src/lib/nativeSave.ts)），再交给自定义原生插件
+  [`GallerySaverPlugin`](../android/app/src/main/java/com/silverhalide/app/GallerySaverPlugin.java) 通过 MediaStore
+  **直接写进系统相册**（`Pictures/Silverhalide`），不弹分享面板
+- 相册写入依赖 Android 原生 MediaStore：Android 10（API 29）起应用写自己的图片**无需权限**；Android 9 及以下需要
+  `WRITE_EXTERNAL_STORAGE` 运行时权限（已在 Manifest 用 `maxSdkVersion="28"` 声明，插件内按需申请）
+- 原生插件不可用（旧安装包）或写入失败时，自动退回系统分享面板，保证仍能导出
+- 移动端批量导出固定逐张（不提供 ZIP 选择），桌面端仍可选择「逐张保存到文件夹 / 打包为 ZIP」
 
 ## 8. 常见问题
 

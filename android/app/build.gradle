@@ -7,8 +7,8 @@ android {
         applicationId "com.silverhalide.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 3
+        versionName "0.1.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -20,6 +20,27 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+    // 产物命名与 Windows 安装包保持一致：Silverhalide-<版本>.apk
+    applicationVariants.all { variant ->
+        variant.outputs.all { output ->
+            output.outputFileName = "Silverhalide-${variant.versionName}.apk"
+        }
+    }
+}
+
+// 出包前清掉同目录的旧版本 APK，只保留当前版本
+tasks.matching { it.name == 'assembleDebug' || it.name == 'assembleRelease' }.configureEach {
+    doFirst {
+        def buildType = name == 'assembleDebug' ? 'debug' : 'release'
+        def outputDir = file("${buildDir}/outputs/apk/${buildType}")
+        def current = "Silverhalide-${android.defaultConfig.versionName}.apk"
+        outputDir.listFiles()?.each { f ->
+            if (f.name ==~ /Silverhalide-.*\.apk/ && f.name != current) {
+                println "删除旧版本 APK：${f.name}"
+                f.delete()
+            }
         }
     }
 }

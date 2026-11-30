@@ -7,7 +7,7 @@
  * 用法：node scripts/package-desktop.mjs [--makensis <makensis.exe 路径>]
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -43,4 +43,13 @@ const args = [
 console.log('makensis', args.join(' '))
 execFileSync(MAKENSIS, args, { stdio: 'inherit', cwd: ROOT })
 
-console.log(`\n安装包已生成：${join(RELEASE, `Silverhalide-Setup-${version}.exe`)}`)
+// 只保留当前版本的安装包，旧版本直接清掉
+const current = `Silverhalide-Setup-${version}.exe`
+for (const name of existsSync(RELEASE) ? readdirSync(RELEASE) : []) {
+  if (name.startsWith('Silverhalide-Setup-') && name.endsWith('.exe') && name !== current) {
+    rmSync(join(RELEASE, name))
+    console.log(`已删除旧版本安装包：${name}`)
+  }
+}
+
+console.log(`\n安装包已生成：${join(RELEASE, current)}`)

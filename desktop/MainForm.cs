@@ -41,7 +41,52 @@ namespace Silverhalide.Desktop
             _webView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(20, 20, 20) };
             Controls.Add(_webView);
 
-            Load += async (s, e) => await InitializeWebViewAsync();
+            Load += async (s, e) =>
+            {
+                try
+                {
+                    await InitializeWebViewAsync();
+                }
+                catch (Exception ex)
+                {
+                    ReportStartupFailure(ex);
+                }
+            };
+        }
+
+        /// <summary>启动失败时给出可操作提示：缺 WebView2 就引导安装，其余错误写日志并展示。</summary>
+        private void ReportStartupFailure(Exception ex)
+        {
+            if (IsWebView2Missing())
+            {
+                DialogResult choice = MessageBox.Show(this,
+                    "未检测到 Microsoft Edge WebView2 运行时，程序无法显示界面。\r\n\r\n" +
+                    "请安装 WebView2 运行时后重试（免费，约 2 MB）。\r\n" +
+                    "是否现在打开下载页面？",
+                    WindowTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (choice == DialogResult.Yes)
+                {
+                    OpenExternal("https://go.microsoft.com/fwlink/p/?LinkId=2124703");
+                }
+            }
+            else
+            {
+                CrashReporter.Show(this, ex);
+            }
+            Close();
+        }
+
+        private static bool IsWebView2Missing()
+        {
+            try
+            {
+                CoreWebView2Environment.GetAvailableBrowserVersionString();
+                return false;
+            }
+            catch (Exception)
+            {
+                return true;
+            }
         }
 
         private static string DistFolder => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "dist");

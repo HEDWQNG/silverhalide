@@ -1,6 +1,7 @@
 # Silverhalide · 创意胶片边框
 
 纯前端 Web 工具：入口页选择边框 → 批量导入本地图片 → 固定比例裁剪 → 添加胶片齿孔 / 方形白框边框 → 导出。
+另有 **Color Walk** 海报模板：单张照片 → 自动取色 → 标题/日期/拍摄设备排版 → 导出图片。
 图片全程本地处理，无后端；支持移动端与 PC。
 
 
@@ -11,9 +12,36 @@
 ```bash
 npm install
 npm run dev      # 开发服务器
-npm test         # vitest 单测（模板几何/裁剪数学）
+npm test         # vitest 单测（模板几何/裁剪数学/Color Walk 排版与 EXIF）
 npm run build    # 类型检查 + 生产构建（dist/）
 npm run preview  # 预览生产构建
+```
+
+## Color Walk（照片海报）
+
+入口页最后一张卡片是 Color Walk：选单张照片 → 自动取色 → 排版 → 导出图片。照片在本机处理。
+入口卡片使用 `src/assets/samples/sample-Colors,Moments.jpg` 成品样图直接展示。
+
+- **自动取色**：`node-vibrant` 从画面提取色板，自动选最暖/最冷两色做渐变；
+  也可用色板/取色器手动改，或「随机配色」
+- **EXIF**：日期默认取照片 `DateTimeOriginal` 拍摄日期（缺失时用今天），有 EXIF 时可在「今天/拍摄日」间快捷切换；
+  日期下方可显示拍摄设备（EXIF `Make` + `Model`），设备名与显隐均可手动调整
+- **排版**：标题可留空、日期显示为 `NOVEMBER 30,2026` 格式（可留空隐藏）、分割比例 20%–75%、字号 12–72px
+- **裁剪**：默认展示整张照片，提供「原始比例 / 3:2 / 4:3 / 16:9 / 1:1 / 2:1」快捷按钮
+  （居中取最大裁剪区域）；也可拖动四边/四角自由裁剪，分割比例变化不会重置裁剪，双击复位整张照片
+- **画幅**：照片区完整展示裁剪后的画面，不再二次裁切；
+  成品宽高比 = 裁剪区宽高比 × (1 − 分割比例)，输出高度随照片横竖比例动态变化
+- **导出图片**：按裁剪区原图宽度取 1000–3000px，高度按上述比例推导（长边上限 4800px），
+  复用 `canvasToBlob` + `saveOutput`
+- 桌面浏览器下载；Android 原生壳直接写入系统相册
+- 点击预览画面或拖入文件可换图；「重置」保留照片，恢复默认标题/日期/设备/分割/字号与自动配色
+
+运行时冒烟（照片导入、取色、EXIF 兜底、排版控件、设备显隐、自由裁剪、动态画幅、PNG 导出、手机布局）：
+
+```bash
+node scripts/smoke-colorwalk.mjs http://localhost:5199/
+# 可选：保存入口/控制面板截图供人工目检
+CW_SHOT=d:/tmp/colorwalk.png node scripts/smoke-colorwalk.mjs http://localhost:5199/
 ```
 
 ## 桌面应用（Windows 安装包）
@@ -76,9 +104,9 @@ node scripts/measure-ex4.mjs http://127.0.0.1:5199/
 node scripts/measure-shots.mjs
 ```
 
-三个浏览器脚本（smoke / visual-check / measure-ref）都会使用独立的临时浏览器用户目录，
+浏览器脚本（smoke / smoke-colorwalk / visual-check / measure-ref / measure-ex4）都会使用独立的临时浏览器用户目录，
 默认自动分配调试端口，避免复用上一轮残留页面状态。
-dev server 默认地址：smoke 为 `http://localhost:5173/`，visual-check 与 measure-ref 为 `http://localhost:5175/`
+dev server 默认地址：smoke 与 smoke-colorwalk 为 `http://localhost:5173/`，visual-check 与 measure-ref 为 `http://localhost:5175/`
 （本机多 dev server 并存时建议显式传参指定）。
 
 ## Android 应用（Capacitor）
@@ -97,8 +125,8 @@ JDK 17 会因 class 版本不支持而失败；另需 Android SDK，含 `platfor
 npm run android:sync
 cd android
 ./gradlew assembleDebug          # Windows: gradlew.bat assembleDebug
-# 产物：android/app/build/outputs/apk/debug/app-debug.apk
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+# 产物：android/app/build/outputs/apk/debug/Silverhalide-0.1.2.apk
+adb install -r app/build/outputs/apk/debug/Silverhalide-0.1.2.apk
 ```
 
 - `gradlew` 首次运行会从 `services.gradle.org` 下载 Gradle 发行包；国内该地址可能连接重置，
@@ -112,15 +140,22 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
   `values/ic_launcher_background.xml` 的 `#141414`，前景只画琥珀片基并预缩放到 72/108dp 安全区，
   `mipmap-anydpi-v26/ic_launcher*.xml` 因此不再加 `inset`。启动屏素材在 `resources/`，由
   `npm run android:assets`（内部先跑 `android:icons`）生成到 `android/app/src/main/res`
-- 导出落盘按运行环境分流（`src/lib/save.ts`）：浏览器走 file-saver 下载；Android 原生壳先把渲染结果写入
-  应用缓存，再拉起系统分享面板（`src/lib/nativeSave.ts`），选「保存到相册」即可。WebView 没有下载管理器，
-  所以原生下批量导出固定为 ZIP
-- 安卓返回键：编辑页返回入口页，入口页最小化（`src/App.tsx`）
-- 原生插件只有 `@capacitor/filesystem`、`@capacitor/share`、`@capacitor/app` 三个，均在用到时才动态加载，
-  浏览器包体不受影响
+- 导出落盘按运行环境分流（`src/lib/save.ts`）：浏览器走 file-saver 下载；Android 原生壳把渲染结果先写入应用缓存，
+  再由自定义原生插件 `GallerySaverPlugin`（`android/app/src/main/java/com/silverhalide/app/`）通过 MediaStore
+  **直接写进系统相册**（`Pictures/Silverhalide`），不再弹分享面板。写入失败或旧安装包没有该插件时退回分享面板。
+  Android 10 起写相册无需权限，Android 9 及以下会申请 `WRITE_EXTERNAL_STORAGE`
+- 移动端批量导出固定逐张（原生壳逐张存相册），不显示「批量方式」下拉框；桌面端仍可选逐张落盘或打包 ZIP
+- 安卓返回键：编辑页/Color Walk 返回入口页，入口页最小化（`src/App.tsx`）
+- 原生侧插件：`@capacitor/filesystem`、`@capacitor/share`、`@capacitor/app` 三个官方插件（均在用到时才动态加载，
+  浏览器包体不受影响）+ 自定义 `GallerySaver`（只在 Android 工程内注册，无额外 npm 依赖）
 
 ## 已知限制（MVP）
 
 - 不支持 HEIC/HEIF（导入时标记提示）
 - 导出无长边封顶：极大图 × 100% 时 canvas 内存开销大，旧款 iOS 设备慎选高比例
 - 批量导出为串行渲染；「逐张下载」回退路径需浏览器允许下载多个文件（Chrome/Edge 首次会弹权限提示）
+- 安卓相册保存依赖 MediaStore：Android 10+ 免权限；Android 9 及以下需授予存储权限，拒绝时退回分享面板
+- Color Walk 自动取色取 node-vibrant 的六类主色调，可能只覆盖画面主色；可用色板/取色器手动调整或随机配色
+- Color Walk 的拍摄日期/设备依赖照片 EXIF：无 EXIF 或解析失败时日期回退今天、设备为空，可手动填写
+- Color Walk 输出高度随裁剪照片比例变化：竖幅照片在相同分割比例下会得到更长的海报；
+  为控制画布内存，导出宽度限 1000–3000px、长边上限 4800px

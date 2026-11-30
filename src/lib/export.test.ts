@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { cropRatio, outputSize, ratioLabel } from '../templates/geometry'
 import type { ImageItem } from '../store/useStore'
-import { effectiveCrop, itemTemplate, outName, uniqueFileName, zipSuffix } from './export'
+import { effectiveCrop, itemTemplate, needsDirectoryPicker, outName, uniqueFileName, zipSuffix } from './export'
 
 /** 构造最小图片项（itemTemplate 只依赖尺寸/边框/方向） */
 function item(
@@ -127,6 +127,21 @@ describe('uniqueFileName 批量导出文件名去重（zip 与逐张落盘共用
   it('跳过已被占用的后缀序号', () => {
     const used = new Set<string>(['a_film-135.jpg', 'a_film-135_2.jpg'])
     expect(uniqueFileName(used, 'a_film-135.jpg')).toBe('a_film-135_3.jpg')
+  })
+})
+
+describe('needsDirectoryPicker 批量导出是否拉起目录选择器', () => {
+  it('桌面端逐张落盘且支持目录选择器时使用', () => {
+    expect(needsDirectoryPicker('files', true, false)).toBe(true)
+  })
+
+  it('移动端即使 WebView 暴露 showDirectoryPicker 也不使用（避免不弹窗的 picker 静默取消整批导出）', () => {
+    expect(needsDirectoryPicker('files', true, true)).toBe(false)
+  })
+
+  it('打包 ZIP 与不支持目录选择器时不使用', () => {
+    expect(needsDirectoryPicker('zip', true, false)).toBe(false)
+    expect(needsDirectoryPicker('files', false, false)).toBe(false)
   })
 })
 

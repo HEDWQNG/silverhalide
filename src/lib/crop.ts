@@ -61,6 +61,21 @@ export function pixelsToNorm(rect: Rect, imgW: number, imgH: number): NormRect {
   }
 }
 
+/** 归一化裁剪框在源图上的实际宽高比（用于快捷比例高亮） */
+export function cropPixelAspect(rect: NormRect, imgW: number, imgH: number): number {
+  return (rect.w * imgW) / Math.max(1, rect.h * imgH)
+}
+
+/** 是否覆盖整张源图（「原始比例」） */
+export function isFullCrop(rect: NormRect, epsilon = 1e-6): boolean {
+  return (
+    Math.abs(rect.x) <= epsilon &&
+    Math.abs(rect.y) <= epsilon &&
+    Math.abs(rect.w - 1) <= epsilon &&
+    Math.abs(rect.h - 1) <= epsilon
+  )
+}
+
 /**
  * 计算一次拖拽后的裁剪框（显示像素坐标，比例锁定为原框比例）。
  * - move：整体平移，限制在 bounds 内
@@ -73,6 +88,7 @@ export function applyDrag(
   dy: number,
   bounds: { width: number; height: number },
   minSize = MIN_CROP_SIZE,
+  lockAspect = true,
 ): Rect {
   const w0 = start.width
   const h0 = start.height
@@ -90,6 +106,28 @@ export function applyDrag(
   const growsW = mode === 'w' || mode === 'nw' || mode === 'sw'
   const growsS = mode === 's' || mode === 'se' || mode === 'sw'
   const growsN = mode === 'n' || mode === 'ne' || mode === 'nw'
+
+  // 自由裁剪：四边/四角各自独立缩放，不锁定比例（Color Walk）
+  if (!lockAspect) {
+    const min = Math.min(minSize, Math.max(1, bounds.width), Math.max(1, bounds.height))
+    let x = start.x
+    let y = start.y
+    let w = w0
+    let h = h0
+    if (growsE) w = clamp(w0 + dx, min, Math.max(min, bounds.width - x))
+    if (growsW) {
+      const right = start.x + w0
+      x = clamp(start.x + dx, 0, Math.max(0, right - min))
+      w = right - x
+    }
+    if (growsS) h = clamp(h0 + dy, min, Math.max(min, bounds.height - y))
+    if (growsN) {
+      const bottom = start.y + h0
+      y = clamp(start.y + dy, 0, Math.max(0, bottom - min))
+      h = bottom - y
+    }
+    return { x, y, width: w, height: h }
+  }
 
   // 各方向的要求缩放系数，锁定比例时取拖拽主导轴
   const sx = growsE ? (w0 + dx) / w0 : growsW ? (w0 - dx) / w0 : 1

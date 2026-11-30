@@ -1,12 +1,24 @@
+import { Capacitor, registerPlugin } from '@capacitor/core'
 import { Directory, Filesystem } from '@capacitor/filesystem'
 import { Share } from '@capacitor/share'
+import type { SaveTarget } from './save'
 
-/** 原生壳内的导出暂存目录（应用私有缓存，分享面板里由用户选择落到相册/文件） */
+/** 原生壳内的导出暂存目录（应用私有缓存，仅分享面板回退路径使用） */
 const EXPORT_DIR = 'exports'
-/** 暂存文件保留时长：导出后分享面板可能还没读完，过一天再清 */
+/** 暂存文件保留时长：分享面板可能还没读完，过一天再清 */
 const RETAIN_MS = 24 * 60 * 60 * 1000
 
-/** Blob → base64（Filesystem.writeFile 的 data 只接受 base64 字符串） */
+/**
+ * 自定义原生插件（android/app/src/main/java/com/silverhalide/app/GallerySaverPlugin.java）。
+ * 通过 MediaStore 把图片直接写入系统相册 Pictures/Silverhalide，不弹分享面板。
+ */
+interface GallerySaverPlugin {
+  saveImage(options: { data: string; name: string; mime: string }): Promise<{ saved: boolean }>
+}
+
+const GallerySaver = registerPlugin<GallerySaverPlugin>('GallerySaver')
+
+/** Blob → base64（Filesystem.writeFile 的 data 与原生插件的 data 都只接受 base64 字符串） */
 async function blobToBase64(blob: Blob): Promise<string> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
@@ -19,7 +31,7 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return dataUrl.slice(comma + 1)
 }
 
-/** 清理一天前的暂存件，避免批量 ZIP 长期占缓存；失败不影响导出 */
+/** 清理一天前的暂存件，避免分享回退长期占缓存；失败不影响导出 */
 async function pruneOldExports(keepName: string): Promise<void> {
   try {
     const { files } = await Filesystem.readdir({ path: EXPORT_DIR, directory: Directory.Cache })
@@ -38,12 +50,8 @@ async function pruneOldExports(keepName: string): Promise<void> {
   }
 }
 
-/**
- * 原生壳导出：WebView 没有下载管理器，blob 的 saveAs 不会落盘。
- * 先写入应用缓存，再拉起系统分享面板（保存到相册 / 文件 / 其他应用）。
- */
-export async function shareBlob(blob: Blob, name: string): Promise<void> {
-  const data = await blobToBase64(blob)
+/** 写入应用缓存后拉起系统分享面板（保存到相册 / 文件 / 其他应用）；用户取消不算失败 */
+async function shareBlob(data: string, name: string): Promise<void> {
   const path = `${EXPORT_DIR}/${name}`
   await Filesystem.writeFile({ path, data, directory: Directory.Cache, recursive: true })
   void pruneOldExports(name)
@@ -55,4 +63,25 @@ export async function shareBlob(blob: Blob, name: string): Promise<void> {
     if (e instanceof Error && /cancel/i.test(e.message)) return
     throw e
   }
+}
+
+/**
+ * 原生壳导出：WebView 没有下载管理器，blob 的 saveAs 不会落盘。
+ * 图片优先交给原生插件直接写进系统相册；
+ * 相册不可用（旧安装包没有插件 / 权限被拒 / 写入失败）时退回系统分享面板。
+ */
+export async function saveNative(blob: Blob, name: string): Promise<SaveTarget> {
+  const data = await blobToBase64(blob)
+  if (blob.type.startsWith('image/')) {
+    try {
+      if (!Capacitor.isPluginAvailable('GallerySaver')) throw new Error('当前安装包不支持保存到相册')
+      await GallerySaver.saveImage({ data, name, mime: blob.type })
+      return 'gallery'
+    } catch (e) {
+      // 保存相册失败时退回分享面板，保证用户仍能导出
+      console.warn('保存到相册失败，改用系统分享面板', e)
+    }
+  }
+  await shareBlob(data, name)
+  return 'share'
 }

@@ -4,7 +4,8 @@ import { orientTemplate, resolveOrientation, withSquareSettings } from '../templ
 import { getTemplate } from '../templates/presets'
 import { normToPixels } from './crop'
 import { canvasToBlob, renderFramed } from './render'
-import { saveOutput } from './save'
+import { saveOutput, type SaveTarget } from './save'
+import { isNativeApp } from './platform'
 import type { ImageItem } from '../store/useStore'
 
 /** 预览渲染长边（预览独立于导出比例） */
@@ -120,11 +121,11 @@ export function uniqueFileName(used: Set<string>, name: string): string {
   return `${base}_${n}${ext}`
 }
 
-/** 导出当前单张 */
-export async function exportSingle(item: ImageItem, opts: ExportOptions): Promise<void> {
+/** 导出当前单张，返回最终去向（浏览器下载 / 原生壳相册或分享面板） */
+export async function exportSingle(item: ImageItem, opts: ExportOptions): Promise<SaveTarget> {
   const t = itemTemplate(item)
   const blob = await renderBlob(item, t, opts)
-  await saveOutput(blob, outName(item, t, opts.format))
+  return saveOutput(blob, outName(item, t, opts.format))
 }
 
 /** 批量导出：串行渲染打包 zip，避免内存峰值；逐张按自身边框/方向旋转模板 */
@@ -132,7 +133,7 @@ export async function exportAll(
   items: ImageItem[],
   opts: ExportOptions,
   onProgress: (done: number, total: number) => void,
-): Promise<void> {
+): Promise<SaveTarget> {
   const ready = readyItems(items)
   const zip = new JSZip()
   const used = new Set<string>()
@@ -145,7 +146,7 @@ export async function exportAll(
     onProgress(i + 1, ready.length)
   }
   const zipBlob = await zip.generateAsync({ type: 'blob' })
-  await saveOutput(zipBlob, `silverhalide_${zipSuffix(ready)}_${Date.now()}.zip`)
+  return saveOutput(zipBlob, `silverhalide_${zipSuffix(ready)}_${Date.now()}.zip`)
 }
 
 /** File System Access API 的目录选择器不在标准 DOM 类型里，按可选能力探测 */
@@ -156,6 +157,15 @@ interface DirectoryPickerWindow extends Window {
 /** 浏览器是否支持「选择文件夹」逐张落盘（桌面 Chromium 系；移动端与 Firefox 通常不支持） */
 export function canPickDirectory(): boolean {
   return typeof window !== 'undefined' && typeof (window as DirectoryPickerWindow).showDirectoryPicker === 'function'
+}
+
+/**
+ * 批量逐张导出前是否需要拉起目录选择器：只有桌面端使用。
+ * 移动端即使 WebView 暴露了 showDirectoryPicker 也不走目录选择——原生壳直接写相册、
+ * 移动浏览器逐个下载；否则不弹窗的 picker 会以「用户取消」收场，整批导出看起来毫无反应。
+ */
+export function needsDirectoryPicker(batchMode: BatchMode, dirSupported: boolean, mobile: boolean): boolean {
+  return batchMode === 'files' && dirSupported && !mobile
 }
 
 /** 拉起目录选择器；用户取消返回 null（不算失败） */
@@ -193,22 +203,30 @@ export async function exportAllToDirectory(
   }
 }
 
-/** 批量导出：逐张触发浏览器下载（不支持目录选择时的回退；可能需允许“下载多个文件”） */
-export async function exportAllDownloads(
+/**
+ * 批量导出：逐张调用落盘入口（不支持目录选择器时使用）。
+ * 浏览器逐个触发下载；原生壳逐张写相册、失败的走分享面板。
+ * 返回每张的最终去向，供界面提示「已存 N 张到相册」。
+ */
+export async function exportAllPerImage(
   items: ImageItem[],
   opts: ExportOptions,
   onProgress: (done: number, total: number) => void,
-): Promise<void> {
+): Promise<SaveTarget[]> {
   const ready = readyItems(items)
   const used = new Set<string>()
+  const targets: SaveTarget[] = []
+  // 下载间隔只对浏览器有意义；原生壳逐张写相册不需要留间隔
+  const gap = isNativeApp() ? 0 : DOWNLOAD_GAP_MS
   for (let i = 0; i < ready.length; i++) {
     const t = itemTemplate(ready[i])
     const blob = await renderBlob(ready[i], t, opts)
     const name = uniqueFileName(used, outName(ready[i], t, opts.format))
     used.add(name)
-    await saveOutput(blob, name)
+    targets.push(await saveOutput(blob, name))
     onProgress(i + 1, ready.length)
     // 连续触发下载：留出浏览器处理间隔，降低被批量下载策略合并/丢弃的概率
-    if (i < ready.length - 1) await new Promise((r) => setTimeout(r, DOWNLOAD_GAP_MS))
+    if (gap && i < ready.length - 1) await new Promise((r) => setTimeout(r, gap))
   }
+  return targets
 }

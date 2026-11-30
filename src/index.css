@@ -54,6 +54,7 @@ body {
 .header__note {
   font-size: 12px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 /* 入口页 */
@@ -68,6 +69,12 @@ body {
   font-size: 12px;
   color: var(--muted);
   text-align: center;
+}
+
+.entry__error {
+  margin: 0;
+  font-size: 13px;
+  color: #e57373;
 }
 
 /* 边框类型流式卡片：始终两栏；手机上收紧卡片（见文末 640px 媒体查询） */
@@ -297,6 +304,11 @@ body {
 
 .panel__hint {
   margin: 8px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.panel__hint-inline {
   font-size: 11px;
   color: var(--muted);
 }
@@ -685,6 +697,11 @@ body {
   font-size: 12px;
 }
 
+.export-bar__notice {
+  color: var(--accent);
+  font-size: 12px;
+}
+
 .notice {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -692,6 +709,332 @@ body {
   padding: 24px;
   color: var(--muted);
   text-align: center;
+}
+
+/* ── Color Walk 编辑页 ── */
+.cw-editor {
+  align-items: start;
+}
+
+.cw-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 画幅随裁剪比例变化，舞台宽度固定、高度由画布撑开；空状态给最小高度 */
+  width: min(100%, 380px);
+  min-height: 320px;
+  margin: 0 auto;
+  padding: 10px;
+  overflow: hidden;
+  background: #0c0c0c;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.cw-stage:hover,
+.cw-stage.is-over {
+  border-color: var(--accent);
+}
+
+.cw-stage:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cw-stage__canvas {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  /* 相对视口高度封顶；宽高由画布固有比例决定 */
+  max-height: 62vh;
+  border-radius: 3px;
+  box-shadow: 0 8px 40px rgb(0 0 0 / 0.55);
+}
+
+.cw-stage__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.cw-stage__icon {
+  font-size: 34px;
+}
+
+.cw-stage__busy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 13px;
+  background: rgb(0 0 0 / 0.45);
+  pointer-events: none;
+}
+
+.cw-stage__hint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  max-width: calc(100% - 24px);
+  padding: 4px 10px;
+  overflow: hidden;
+  color: rgb(255 255 255 / 0.62);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: rgb(0 0 0 / 0.45);
+  border-radius: 999px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.cw-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.cw-field__label {
+  flex: 0 0 56px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cw-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.cw-input:disabled {
+  opacity: 0.55;
+}
+
+.cw-field--range input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.cw-field__value {
+  min-width: 56px;
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.cw-device-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.cw-device-toggle input[type='checkbox'] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.cw-field-hint {
+  margin: -2px 0 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.btn--tiny {
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+.btn--tiny.is-active {
+  color: #1a1408;
+  font-weight: 600;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* 日期输入与快捷按钮同一行；窄屏允许按钮自然换行 */
+.cw-input--date {
+  flex: 1 1 130px;
+}
+
+.cw-colors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0 10px;
+}
+
+.cw-colors__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cw-color {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.cw-color input[type='color'] {
+  width: 32px;
+  height: 24px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.cw-colors__ratio {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.cw-palette {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cw-palette__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cw-paint-target {
+  display: flex;
+  gap: 4px;
+  padding: 2px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.cw-paint-target button {
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 11px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.cw-paint-target button.is-active {
+  color: #1a1408;
+  font-weight: 600;
+  background: var(--accent);
+}
+
+.cw-palette__actions {
+  display: flex;
+  gap: 6px;
+}
+
+.cw-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-height: 24px;
+}
+
+.cw-swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.cw-swatch.is-selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px #1a1408;
+}
+
+.cw-swatches__empty {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.cw-ratios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.cw-cropper {
+  height: 320px;
+}
+
+/* 导出/取色期间冻结裁剪交互，避免导出快照与界面不一致 */
+.cw-cropper.is-disabled {
+  pointer-events: none;
+}
+
+.cw-export-bar {
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+
+.cw-export-notice {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.cw-error-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 1100;
+  max-width: min(90vw, 460px);
+  margin: 0;
+  padding: 10px 16px;
+  color: #ffe9e9;
+  font-size: 13px;
+  text-align: center;
+  background: rgb(160 40 40 / 0.94);
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  transform: translateX(-50%);
 }
 
 @media (max-width: 860px) {
@@ -732,13 +1075,64 @@ body {
     width: 44px;
     height: 44px;
   }
+
+  .cw-stage {
+    width: min(100%, 380px);
+  }
+
+  .cw-stage__canvas {
+    max-height: 52vh;
+  }
+
+  .cw-cropper {
+    height: 280px;
+  }
+
+  .cw-swatch {
+    width: 28px;
+    height: 28px;
+  }
+
+  .cw-paint-target button,
+  .btn--tiny {
+    padding: 7px 10px;
+  }
 }
 
 /* 手机两列：卡片只有约 140~280px 宽，收紧内边距与字号；
-   舞台不再固定 300px 高，改为随卡片宽度等比变矮（按最高的示例 135 全孔 21:20 定比例） */
+   胶片舞台不再固定 300px 高，改为随卡片宽度等比变矮（按最高的示例 135 全孔 21:20 定比例）；
+   Color Walk 的 5:7 成品样图会把最后一行舞台按样图比例撑高。 */
 @media (max-width: 640px) {
   .tpl-grid {
     gap: 10px;
+  }
+
+  /* 320px 下日期选择器与「今天/拍摄日/不显示」仍保持同一行：标签独占一行 */
+  .cw-field--date {
+    row-gap: 6px;
+  }
+
+  .cw-field--date .cw-field__label {
+    flex: 0 0 100%;
+  }
+
+  .cw-input--date {
+    flex: 1 1 100px;
+  }
+
+  .cw-field--date .btn--tiny {
+    padding: 7px 6px;
+    font-size: 11px;
+  }
+
+  /* 320px 下六个比例按钮尽量排成一行，放不下时整体换行 */
+  .cw-ratios {
+    gap: 5px;
+  }
+
+  .cw-ratios .btn--tiny {
+    padding: 6px 7px;
+    font-size: 11px;
   }
 
   .tpl-card {

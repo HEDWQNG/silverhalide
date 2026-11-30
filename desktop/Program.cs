@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -13,6 +15,12 @@ namespace Silverhalide.Desktop
         [STAThread]
         private static void Main()
         {
+            // 任何未捕获异常都落到可见的提示框与 error.log，避免进程静默退出（用户感知为“闪退”）
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (s, e) => CrashReporter.Show(null, e.Exception);
+            AppDomain.CurrentDomain.UnhandledException +=
+                (s, e) => CrashReporter.Show(null, e.ExceptionObject as Exception);
+
             bool createdNew;
             using (var mutex = new Mutex(true, MutexName, out createdNew))
             {
@@ -25,7 +33,14 @@ namespace Silverhalide.Desktop
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new MainForm());
+                try
+                {
+                    Application.Run(new MainForm());
+                }
+                catch (Exception ex)
+                {
+                    CrashReporter.Show(null, ex);
+                }
                 GC.KeepAlive(mutex);
             }
         }
@@ -40,6 +55,37 @@ namespace Silverhalide.Desktop
                 NativeMethods.ShowWindow(handle, NativeMethods.SW_RESTORE);
             }
             NativeMethods.SetForegroundWindow(handle);
+        }
+    }
+
+    /// <summary>
+    /// 兜底崩溃报告：写 %LOCALAPPDATA%\Silverhalide\error.log 并弹窗，
+    /// 让远程用户能把真实错误信息反馈回来，而不是只看到“闪退”。
+    /// </summary>
+    internal static class CrashReporter
+    {
+        internal static string LogPath { get; } = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Silverhalide", "error.log");
+
+        internal static void Show(IWin32Window owner, Exception ex)
+        {
+            string detail = ex == null ? "未知错误" : ex.ToString();
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
+                File.AppendAllText(LogPath,
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {detail}\r\n\r\n", Encoding.UTF8);
+            }
+            catch (Exception)
+            {
+                // 日志写不进去也不能让错误提示本身失败
+            }
+
+            MessageBox.Show(owner,
+                "程序遇到问题：\r\n\r\n" + (ex == null ? "" : ex.Message) +
+                "\r\n\r\n详细信息已写入：\r\n" + LogPath,
+                MainForm.WindowTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 

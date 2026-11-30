@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   MIN_CROP_SIZE,
   applyDrag,
+  cropPixelAspect,
   defaultCrop,
   fitBox,
+  isFullCrop,
   normToPixels,
   pixelsToNorm,
 } from './crop'
@@ -50,6 +52,20 @@ describe('归一化与像素互转', () => {
   })
 })
 
+describe('裁剪比例快捷按钮辅助', () => {
+  it('cropPixelAspect 按源图尺寸换算归一化裁剪框比例', () => {
+    expect(cropPixelAspect({ x: 0, y: 0, w: 0.5, h: 0.5 }, 4000, 3000)).toBeCloseTo(4 / 3, 6)
+    expect(cropPixelAspect({ x: 0, y: 0, w: 1, h: 0.5 }, 4000, 3000)).toBeCloseTo(8 / 3, 6)
+  })
+
+  it('isFullCrop 识别整图裁剪并容忍浮点误差', () => {
+    expect(isFullCrop({ x: 0, y: 0, w: 1, h: 1 })).toBe(true)
+    expect(isFullCrop({ x: 1e-9, y: 0, w: 1 - 1e-9, h: 1 })).toBe(true)
+    expect(isFullCrop({ x: 0, y: 0.01, w: 1, h: 1 })).toBe(false)
+    expect(isFullCrop({ x: 0, y: 0, w: 1, h: 0.99 })).toBe(false)
+  })
+})
+
 describe('applyDrag 拖动裁剪框', () => {
   const bounds = { width: 1000, height: 800 }
   // 400×400 的框，比例 1:1
@@ -58,6 +74,48 @@ describe('applyDrag 拖动裁剪框', () => {
   it('内部拖动平移且不越界', () => {
     expect(applyDrag(start, 'move', 50, -20, bounds)).toMatchObject({ x: 350, y: 180 })
     expect(applyDrag(start, 'move', -9999, 9999, bounds)).toMatchObject({ x: 0, y: 400 })
+  })
+
+  it('自由裁剪：单边缩放只改一个方向', () => {
+    expect(applyDrag(start, 'e', 100, 0, bounds, MIN_CROP_SIZE, false)).toEqual({
+      x: 300,
+      y: 200,
+      width: 500,
+      height: 400,
+    })
+    expect(applyDrag(start, 's', 0, 100, bounds, MIN_CROP_SIZE, false)).toEqual({
+      x: 300,
+      y: 200,
+      width: 400,
+      height: 500,
+    })
+  })
+
+  it('自由裁剪：角点同时改宽高，左边/上边锚定对侧', () => {
+    expect(applyDrag(start, 'se', 100, 50, bounds, MIN_CROP_SIZE, false)).toEqual({
+      x: 300,
+      y: 200,
+      width: 500,
+      height: 450,
+    })
+    expect(applyDrag(start, 'nw', 50, 40, bounds, MIN_CROP_SIZE, false)).toEqual({
+      x: 350,
+      y: 240,
+      width: 350,
+      height: 360,
+    })
+  })
+
+  it('自由裁剪：不越界且不小于最小尺寸', () => {
+    expect(applyDrag(start, 'se', 9999, 9999, bounds, MIN_CROP_SIZE, false)).toEqual({
+      x: 300,
+      y: 200,
+      width: 700,
+      height: 600,
+    })
+    const small = applyDrag(start, 'se', -9999, -9999, bounds, MIN_CROP_SIZE, false)
+    expect(small.width).toBe(MIN_CROP_SIZE)
+    expect(small.height).toBe(MIN_CROP_SIZE)
   })
 
   it('拖右下角按比例放大', () => {

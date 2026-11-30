@@ -4,7 +4,7 @@
 ; 运行时依赖：.NET Framework 4.8（Win10 1903+ / Win11 自带）与 WebView2 Runtime
 ; （Win11 自带；Win10 若缺失由安装包引导下载）。
 ;
-; 构建：makensis /DAPP_VERSION=0.1.0 /DOUT_DIR=... setup.nsi
+; 构建：makensis /DAPP_VERSION=0.1.2 /DOUT_DIR=... setup.nsi
 ; 由 scripts/package-desktop.mjs 调用，不要手工传参以外的路径。
 
 Unicode true
@@ -17,7 +17,7 @@ SetCompressor /SOLID lzma
 
 ; ---- 版本与路径（由构建脚本通过 /D 传入，缺省值仅供本地直跑） ----
 !ifndef APP_VERSION
-  !define APP_VERSION "0.1.0"
+  !define APP_VERSION "0.1.2"
 !endif
 !ifndef OUT_DIR
   !define OUT_DIR "..\desktop\out"

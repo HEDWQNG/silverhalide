@@ -5,16 +5,17 @@ import {
   effectiveCrop,
   EXPORT_SCALE,
   exportAll,
-  exportAllDownloads,
+  exportAllPerImage,
   exportAllToDirectory,
   exportSingle,
   itemTemplate,
+  needsDirectoryPicker,
   pickDirectory,
   type BatchMode,
   type ExportFormat,
 } from '../lib/export'
 import { DEFAULT_JPEG_QUALITY, MIN_JPEG_QUALITY } from '../lib/render'
-import { isNativeApp } from '../lib/platform'
+import { isMobileUi, isNativeApp } from '../lib/platform'
 import { useSelectedItem, useStore } from '../store/useStore'
 
 export function ExportBar() {
@@ -24,11 +25,13 @@ export function ExportBar() {
   const selected = useSelectedItem()
   const [format, setFormat] = useState<ExportFormat>('jpeg')
   const [quality, setQuality] = useState(DEFAULT_JPEG_QUALITY)
-  // 原生壳没有目录选择器，也没有下载管理器：批量只能打包 ZIP，再经分享面板落盘
+  // 移动端固定逐张导出（原生壳直接写相册），只有桌面才提供「打包 ZIP」的选择
   const native = isNativeApp()
-  const [batchMode, setBatchMode] = useState<BatchMode>(native ? 'zip' : 'files')
+  const mobile = isMobileUi()
+  const [batchMode, setBatchMode] = useState<BatchMode>('files')
   const [singleBusy, setSingleBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
 
   const readyCount = items.filter((i) => i.status === 'ready').length
   // 单张导出同样上锁：防止双击并发渲染/重复下载，及导出期间改动控件
@@ -49,9 +52,12 @@ export function ExportBar() {
   const runSingle = async () => {
     if (busy || !selected || selected.status !== 'ready') return
     setError('')
+    setNotice('')
     setSingleBusy(true)
     try {
-      await exportSingle(selected, opts)
+      const target = await exportSingle(selected, opts)
+      if (target === 'gallery') setNotice('已保存到相册（Pictures/Silverhalide）')
+      else if (target === 'share') setNotice('已打开分享面板')
     } catch (e) {
       setError(e instanceof Error ? e.message : '导出失败')
     } finally {
@@ -62,9 +68,11 @@ export function ExportBar() {
   const runAll = async () => {
     if (busy) return
     setError('')
-    // 逐张保存：先让用户选目标文件夹（取消则什么也不做）
+    setNotice('')
+    // 逐张保存：仅桌面端先让用户选目标文件夹（取消则什么也不做）；
+    // 移动端固定逐张落盘，不拉目录选择器（见 needsDirectoryPicker 注释）
     let dir: FileSystemDirectoryHandle | null = null
-    if (batchMode === 'files' && dirSupported) {
+    if (needsDirectoryPicker(batchMode, dirSupported, mobile)) {
       try {
         dir = await pickDirectory()
       } catch (e) {
@@ -76,9 +84,21 @@ export function ExportBar() {
     setExporting({ done: 0, total: readyCount })
     const onProgress = (done: number, total: number) => setExporting({ done, total })
     try {
-      if (batchMode === 'zip') await exportAll(items, opts, onProgress)
-      else if (dir) await exportAllToDirectory(items, dir, opts, onProgress)
-      else await exportAllDownloads(items, opts, onProgress)
+      if (batchMode === 'zip') {
+        await exportAll(items, opts, onProgress)
+      } else if (dir) {
+        await exportAllToDirectory(items, dir, opts, onProgress)
+      } else {
+        const targets = await exportAllPerImage(items, opts, onProgress)
+        const gallery = targets.filter((t) => t === 'gallery').length
+        if (gallery > 0) {
+          setNotice(
+            gallery === targets.length
+              ? `已保存 ${gallery} 张到相册（Pictures/Silverhalide）`
+              : `已保存 ${gallery} 张到相册，其余经分享面板导出`,
+          )
+        }
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : '导出失败')
     } finally {
@@ -86,7 +106,8 @@ export function ExportBar() {
     }
   }
 
-  const batchLabel = batchMode === 'zip' ? 'ZIP 压缩包' : dirSupported ? '逐张保存到文件夹' : '逐张下载'
+  const batchLabel =
+    batchMode === 'zip' ? 'ZIP 压缩包' : native ? '逐张保存到相册' : dirSupported ? '逐张保存到文件夹' : '逐张下载'
 
   return (
     <div className="export-bar">
@@ -118,9 +139,10 @@ export function ExportBar() {
           当前图 {dims.w}×{dims.h}px
         </span>
       )}
-      {native ? (
-        <span className="export-bar__dims" title="安卓端批量导出打包为一个 ZIP，保存时在系统面板里选择相册或文件">
-          批量：ZIP 压缩包
+      {mobile ? (
+        // 移动端不提供批量方式选择：固定逐张导出，原生壳直接存相册
+        <span className="export-bar__dims" title="移动端逐张导出，不打包 ZIP">
+          批量：{batchLabel}
         </span>
       ) : (
         <label className="export-bar__format">
@@ -136,7 +158,12 @@ export function ExportBar() {
           </select>
         </label>
       )}
-      <button className="btn" onClick={runSingle} disabled={busy || !selected || selected.status !== 'ready'}>
+      <button
+        className="btn"
+        onClick={runSingle}
+        disabled={busy || !selected || selected.status !== 'ready'}
+        title={native ? '保存当前图片到系统相册' : '导出当前图片'}
+      >
         导出当前
       </button>
       <button
@@ -147,7 +174,9 @@ export function ExportBar() {
       >
         {exporting ? `导出中 ${exporting.done}/${exporting.total}` : `批量导出（${readyCount}）`}
       </button>
+      {notice && <span className="export-bar__notice">{notice}</span>}
       {error && <span className="export-bar__error">{error}</span>}
     </div>
   )
 }
+

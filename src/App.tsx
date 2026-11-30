@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
+import { ColorWalkPage } from './components/ColorWalkPage'
 import { EditorPage } from './components/EditorPage'
 import { EntryPage } from './components/EntryPage'
+import { prepareColorWalkMedia } from './lib/colorWalkMedia'
 import { isNativeApp } from './lib/platform'
+import { useColorWalkStore } from './store/colorWalk'
 import { useStore } from './store/useStore'
 
 export default function App() {
-  const [view, setView] = useState<'entry' | 'editor'>('entry')
+  const [view, setView] = useState<'entry' | 'editor' | 'colorwalk'>('entry')
+  // Color Walk 导入失败时在入口页展示（不弹窗打断）
+  const [entryError, setEntryError] = useState('')
   // 返回键监听只注册一次，用 ref 读取当前页面避免闭包快照
   const viewRef = useRef(view)
   viewRef.current = view
@@ -15,7 +20,7 @@ export default function App() {
     window.scrollTo(0, 0)
   }, [view])
 
-  // 安卓返回键：编辑页回到入口页，入口页最小化（不直接退出）
+  // 安卓返回键：编辑页/Color Walk 回到入口页，入口页最小化（不直接退出）
   useEffect(() => {
     if (!isNativeApp()) return
     let disposed = false
@@ -23,8 +28,8 @@ export default function App() {
     void import('@capacitor/app')
       .then(({ App: CapApp }) =>
         CapApp.addListener('backButton', () => {
-          if (viewRef.current === 'editor') setView('entry')
-          else void CapApp.minimizeApp()
+          if (viewRef.current === 'entry') void CapApp.minimizeApp()
+          else setView('entry')
         }),
       )
       .then((handle) => {
@@ -40,14 +45,55 @@ export default function App() {
 
   // 入口页选定边框并发起一批新图片；成功导入后才进入编辑页
   const startBatch = async (templateId: string, files: File[]) => {
+    setEntryError('')
     // 新一批会替换正在编辑的图片，裁剪调整无法恢复：先确认
     const count = useStore.getState().items.length
     if (count > 0 && !window.confirm(`导入新图片将替换正在编辑的 ${count} 张图片（含裁剪调整），是否继续？`)) return
-    if (await useStore.getState().startBatch(templateId, files)) setView('editor')
+    if (await useStore.getState().startBatch(templateId, files)) {
+      // 导入期间用户可能已进入 Color Walk：不要覆盖当前页面
+      if (viewRef.current === 'entry') setView('editor')
+    }
   }
 
+  // Color Walk：单张照片，读取尺寸/EXIF 并自动取色后才进入编辑页
+  const startColorWalk = async (file: File) => {
+    // 读取中重复点击（或连选两次）直接忽略
+    if (useColorWalkStore.getState().loading) return
+    const existing = useColorWalkStore.getState().media
+    if (
+      existing &&
+      !window.confirm(`导入新的照片将替换当前 Color Walk（含排版与裁剪），是否继续？`)
+    ) {
+      return
+    }
+    setEntryError('')
+    useColorWalkStore.getState().setLoading(true)
+    try {
+      const { media, palette } = await prepareColorWalkMedia(file)
+      useColorWalkStore.getState().loadMedia(media, palette)
+      // 读取期间用户可能已开启胶片批次/继续编辑：只从入口页进入
+      if (viewRef.current === 'entry') setView('colorwalk')
+    } catch (e) {
+      useColorWalkStore.getState().setLoading(false)
+      setEntryError(e instanceof Error ? e.message : '照片加载失败')
+    }
+  }
+
+  if (view === 'colorwalk') return <ColorWalkPage onBack={() => setView('entry')} />
   return view === 'entry' ? (
-    <EntryPage onStart={startBatch} onResume={() => setView('editor')} />
+    <EntryPage
+      onStart={startBatch}
+      onStartColorWalk={startColorWalk}
+      onResume={() => {
+        setEntryError('')
+        setView('editor')
+      }}
+      onResumeColorWalk={() => {
+        setEntryError('')
+        setView('colorwalk')
+      }}
+      colorWalkError={entryError}
+    />
   ) : (
     <EditorPage onBack={() => setView('entry')} />
   )

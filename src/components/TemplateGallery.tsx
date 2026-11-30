@@ -1,5 +1,14 @@
 import { useRef, useState } from 'react'
-import { FILM_135, FILM_135_NORMAL, SQUARE_LINE, SQUARE_PLAIN, TEMPLATES, XPAN, XPAN_NORMAL } from '../templates/presets'
+import {
+  COLOR_WALK,
+  FILM_135,
+  FILM_135_NORMAL,
+  GALLERY_TEMPLATES,
+  SQUARE_LINE,
+  SQUARE_PLAIN,
+  XPAN,
+  XPAN_NORMAL,
+} from '../templates/presets'
 import { ratioLabel } from '../templates/geometry'
 import type { FilmTemplate } from '../templates/types'
 import sampleFilm135 from '../assets/samples/sample2_film-135.jpg'
@@ -8,10 +17,11 @@ import sampleFilm135Normal from '../assets/samples/sample3_film-135-normal.jpg'
 import sampleXpanNormal from '../assets/samples/sample4_xpan-normal.jpg'
 import sampleSquareLine from '../assets/samples/sample5_square-line.jpg'
 import sampleSquarePlain from '../assets/samples/sample6_square-plain.jpg'
+import sampleColorsMoments from '../assets/samples/sample-Colors,Moments.jpg'
 
 /**
- * 各边框的示例成品图（已带边框的成品，直接展示、不再过渲染管线），按模板 id 登记。
- * 页面加载的是 src/assets/samples 下的网页用版本（长边 ≤1440）；六张均为用户提供的成品图。
+ * 各边框的示例成品图（成品直接展示、不再过渲染管线），按模板 id 登记。
+ * 六张胶片示例是长边 ≤1440 的网页用版本；Color Walk 使用用户提供的 3000×4200 成品样图。
  * 新增模板时在这里补登记一张，未登记的模板卡片舞台为空（不合成）。
  */
 const SAMPLES: Record<string, string> = {
@@ -21,10 +31,12 @@ const SAMPLES: Record<string, string> = {
   [XPAN_NORMAL.id]: sampleXpanNormal,
   [SQUARE_LINE.id]: sampleSquareLine,
   [SQUARE_PLAIN.id]: sampleSquarePlain,
+  [COLOR_WALK.id]: sampleColorsMoments,
 }
 
-/** 卡片简介：全孔 = 成像铺满含齿孔区；黑边 = 黑色片基 + 外裁齿孔；方形 = 白框 ± 黑线 */
+/** 卡片简介：海报 = 自动取色 + 标题排版；全孔 = 成像铺满含齿孔区；黑边 = 黑色片基 + 外裁齿孔；方形 = 白框 ± 黑线 */
 function describe(template: FilmTemplate): string {
+  if (template.poster) return '照片 · 自动取色 · 标题排版'
   if (template.square) return template.square.line ? '方形白框 · 成像边缘黑线' : '方形白框 · 纯白无黑线'
   return template.imageArea ? '黑色片基 · 外裁齿孔' : '白色片基 · 全齿孔'
 }
@@ -45,7 +57,7 @@ function TemplateCard({ template, onPick, onDrop }: TemplateCardProps) {
       className={`tpl-card${dragOver ? ' tpl-card--over' : ''}`}
       role="button"
       tabIndex={0}
-      aria-label={`使用「${template.name}」选择图片`}
+      aria-label={`使用「${template.name}」${template.poster ? '选择照片' : '选择图片'}`}
       onClick={onPick}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -65,12 +77,12 @@ function TemplateCard({ template, onPick, onDrop }: TemplateCardProps) {
       }}
     >
       <div className="tpl-card__stage">
-        {/* 舞台高度固定：图片懒加载完成前不发生布局跳动；未登记样例的卡片舞台留空 */}
+        {/* 舞台高度固定：图片懒加载完成前不发生布局跳动；全部模板直接展示登记的成品图 */}
         {SAMPLES[template.id] && (
           <img
             className="tpl-card__sample"
             src={SAMPLES[template.id]}
-            alt={`${template.name}边框示例图`}
+            alt={`${template.name}示例图`}
             loading="lazy"
             decoding="async"
           />
@@ -78,32 +90,44 @@ function TemplateCard({ template, onPick, onDrop }: TemplateCardProps) {
       </div>
       <div className="tpl-card__info">
         <span className="tpl-card__name">{template.name}</span>
-        <span className="tpl-card__ratio">{ratioLabel(template)}</span>
+        {/* Color Walk 输出高度随裁剪比例与分割比例变化，不展示固定比例 */}
+        <span className="tpl-card__ratio">{template.poster ? '动态比例' : ratioLabel(template)}</span>
       </div>
       <span className="tpl-card__desc">{describe(template)}</span>
-      <span className="tpl-card__cta">选择图片 →</span>
+      <span className="tpl-card__cta">{template.poster ? '选择照片 →' : '选择图片 →'}</span>
     </div>
   )
 }
 
 interface TemplateGalleryProps {
-  /** 用户选定了边框与图片（点击卡片选图，或把图片拖到卡片上） */
+  /** 胶片边框：用户选定了边框与一批图片（点击卡片选图，或把图片拖到卡片上） */
   onStart: (templateId: string, files: File[]) => void
+  /** Color Walk：单张照片，进入独立海报编辑页 */
+  onStartColorWalk: (file: File) => void
 }
 
 /** 入口页边框画廊：流式展示全部边框类型，每种边框配一张示例成品图 */
-export function TemplateGallery({ onStart }: TemplateGalleryProps) {
+export function TemplateGallery({ onStart, onStartColorWalk }: TemplateGalleryProps) {
   const inputRef = useRef<HTMLInputElement>(null)
-  // 记录是哪张卡片拉起的文件选择框：change 事件里拿不到来源
+  // 记录是哪张卡片拉起的文件选择框：change 事件里拿不到来源。
+  // 用 ref 而非 state：click 后立刻同步读取，不能等 React 下一轮渲染。
   const pendingRef = useRef<FilmTemplate | null>(null)
 
   const pick = (template: FilmTemplate) => {
     pendingRef.current = template
-    inputRef.current?.click()
+    const input = inputRef.current
+    if (!input) return
+    // 文件选择框在 click 时读取属性：Color Walk 单张，胶片可多选
+    input.accept = 'image/*'
+    input.multiple = !template.poster
+    input.click()
   }
 
   const start = (template: FilmTemplate, files: File[]) => {
-    if (files.length) onStart(template.id, files)
+    if (!files.length) return
+    // Color Walk 只取第一张照片；胶片模板仍支持批量
+    if (template.poster) onStartColorWalk(files[0])
+    else onStart(template.id, files)
   }
 
   return (
@@ -111,15 +135,13 @@ export function TemplateGallery({ onStart }: TemplateGalleryProps) {
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
-        multiple
         hidden
         onChange={(e) => {
           if (pendingRef.current) start(pendingRef.current, Array.from(e.target.files ?? []))
           e.target.value = ''
         }}
       />
-      {TEMPLATES.map((t) => (
+      {GALLERY_TEMPLATES.map((t) => (
         <TemplateCard
           key={t.id}
           template={t}

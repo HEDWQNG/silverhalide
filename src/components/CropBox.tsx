@@ -7,10 +7,12 @@ interface CropBoxProps {
   image: string
   imgW: number
   imgH: number
-  /** 锁定比例（宽/高） */
-  aspect: number
+  /** 锁定比例（宽/高）；自由裁剪时可省略 */
+  aspect?: number
   crop: NormRect
   onChange: (crop: NormRect) => void
+  /** 自由裁剪：四边/四角独立缩放，不锁定比例（Color Walk） */
+  free?: boolean
 }
 
 /** 边/角命中容差（显示像素） */
@@ -61,7 +63,7 @@ const CURSORS: Record<DragMode, string> = {
  * 自定义裁剪框：拖动内部平移，拖动四边/四角缩放（锁定模板比例）。
  * 裁剪结果以归一化坐标回传，保证与源图像素尺寸无关。
  */
-export function CropBox({ image, imgW, imgH, aspect, crop, onChange }: CropBoxProps) {
+export function CropBox({ image, imgW, imgH, aspect, crop, onChange, free = false }: CropBoxProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [cursor, setCursor] = useState('default')
@@ -144,6 +146,7 @@ export function CropBox({ image, imgW, imgH, aspect, crop, onChange }: CropBoxPr
       e.clientY - d.startY,
       { width: d.box.width, height: d.box.height },
       Math.min(MIN_CROP_SIZE, d.box.width, d.box.height),
+      !free,
     )
     onChange({
       x: clamp01(next.x / d.box.width),
@@ -167,8 +170,9 @@ export function CropBox({ image, imgW, imgH, aspect, crop, onChange }: CropBoxPr
   }
 
   const reset = useCallback(() => {
-    onChange(defaultCrop(imgW, imgH, aspect))
-  }, [imgW, imgH, aspect, onChange])
+    // 自由裁剪复位到整张照片（Color Walk 默认展示完整画面）；锁定比例时复位到模板裁剪框
+    onChange(free ? { x: 0, y: 0, w: 1, h: 1 } : defaultCrop(imgW, imgH, aspect ?? 1))
+  }, [imgW, imgH, aspect, onChange, free])
 
   return (
     <div

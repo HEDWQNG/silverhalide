@@ -310,7 +310,7 @@ if (px2.edgeMid.join() !== '255,0,0,255') fail(`135 黑边成像区左缘中部�
 if (px2.pCornerCut.join() !== '0,0,0,255') fail(`135 黑边纵向成像区四角应圆角，实际 ${px2.pCornerCut}`)
 console.log(`✓ 黑边模板：135 黑边=3800x2600 / 纵向=2600x3800 / XPan 黑边=6700x2600（14 孔端孔完整、端留黑 1.635mm），片基纯黑、成像居中四角圆角、外裁齿孔仅露内侧 0.59mm 且齐平画布边界、横纵均无边字`)
 
-// 1d) 入口页：流式边框卡片 + 每种边框各一张示例成品图（静态图直接展示，不过渲染管线），编辑页控件不得出现在入口
+// 1d) 入口页：流式边框卡片 + 每种边框各一张示例成品图（静态图直接展示，不过渲染管线）；编辑页控件不得出现在入口
 const entry = await evalJS(`(async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   const samples = () => [...document.querySelectorAll('.tpl-card__sample')]
@@ -338,7 +338,7 @@ const entry = await evalJS(`(async () => {
     noPickers: !document.querySelector('.header select') && !document.querySelector('.header .orientation-picker'),
   }
 })()`)
-if (entry.count !== 6) fail(`入口页应有 6 张边框卡片，实际 ${entry.count}`)
+if (entry.count !== 7) fail(`入口页应有 7 张边框卡片（6 胶片 + Color Walk），实际 ${entry.count}`)
 if (!entry.roles.every((r) => r === 'button')) fail(`边框卡片应为可点击按钮角色，实际 ${JSON.stringify(entry.roles)}`)
 if (!entry.focusable) fail('边框卡片应可键盘聚焦（Tab 进入后 Enter/空格选图）')
 const EXPECT_ENTRY = [
@@ -350,37 +350,52 @@ const EXPECT_ENTRY = [
   { name: '大师边框1', ratio: '1:1', frame: 1080 / 1119, file: 'sample5_square-line.jpg' },
   // 大师边框2样例 = 用户提供的成品图静态直出（1176×1080，无黑线）
   { name: '大师边框2', ratio: '1:1', frame: 1176 / 1080, file: 'sample6_square-plain.jpg' },
+  // Color Walk 使用用户提供的 3000×4200 成品样图；输出比例动态，卡片标签不再写死 5:7
+  {
+    name: 'Color Walk',
+    ratio: '动态比例',
+    frame: 5 / 7,
+    file: 'sample-Colors,Moments.jpg',
+    label: '使用「Color Walk」选择照片',
+    maxWidth: 3000,
+    maxBytes: 900 * 1024,
+  },
 ]
 for (const [i, want] of EXPECT_ENTRY.entries()) {
   const got = entry.cards[i]
   if (got.name !== want.name) fail(`第 ${i + 1} 张卡片命名应为「${want.name}」，实际「${got.name}」`)
   if (got.ratio !== want.ratio) fail(`「${want.name}」裁剪比例标签应为 ${want.ratio}，实际「${got.ratio}」`)
-  if (got.label !== `使用「${want.name}」选择图片`) fail(`「${want.name}」卡片无障碍标签错误: ${got.label}`)
-  if (!want.file) {
-    if (got.tag !== null) fail(`「${want.name}」未登记样例，卡片舞台应留空，实际 <${got.tag}>`)
-    continue
-  }
-  if (got.tag !== 'IMG') fail(`「${want.name}」示例应是静态成品图 <img>（已带边框，不再过渲染管线），实际 <${got.tag.toLowerCase()}>`)
+  const wantLabel = want.label ?? `使用「${want.name}」选择图片`
+  if (got.label !== wantLabel) fail(`「${want.name}」卡片无障碍标签错误: ${got.label}`)
+  if (got.tag !== 'IMG') fail(`「${want.name}」示例应是静态成品图 <img>（成品直接展示，不过渲染管线），实际 <${got.tag.toLowerCase()}>`)
   if (!got.src.includes(want.file)) fail(`「${want.name}」应使用示例图 ${want.file}，实际 ${got.src}`)
   if (!got.w || Math.abs(got.w / got.h - want.frame) > 0.005) {
     fail(`「${want.name}」示例图整框比例错误: ${got.w}x${got.h}（应 ${want.frame.toFixed(3)}:1）`)
   }
   if (!got.lazy) fail(`「${want.name}」示例图应懒加载（loading="lazy"）`)
-  if (got.w > 1440) fail(`「${want.name}」示例图宽 ${got.w}px 超出网页用尺寸（长边 ≤1440）`)
+  if (got.w > (want.maxWidth ?? 1440)) {
+    fail(`「${want.name}」示例图宽 ${got.w}px 超出登记上限 ${want.maxWidth ?? 1440}px`)
+  }
 }
 const registeredSamples = entry.cards.filter((c) => c.src)
 if (new Set(registeredSamples.map((c) => c.src)).size !== registeredSamples.length) fail('不同边框应使用各不相同的示例图')
 const entryTotal = entry.bytes.reduce((a, b) => a + b, 0)
-if (entry.bytes.some((b) => b > 600 * 1024)) fail(`单张示例图超过 600KB：${entry.bytes.map((b) => Math.round(b / 1024) + 'KB').join(' / ')}`)
-// 6 模板 6 张网页用样例（均为用户提供成品图，合计约 1.1MB）：上限 1.2MB
-if (entryTotal > 1200 * 1024) fail(`入口页示例图合计 ${(entryTotal / 1024).toFixed(0)}KB，超过 1.2MB`)
+// 胶片样例（长边 ≤1440）单张 ≤600KB；Color Walk 用户成品样图 3000×4200 放宽到 900KB
+const maxSampleBytes = EXPECT_ENTRY.map((e) => e.maxBytes ?? 600 * 1024)
+entry.bytes.forEach((b, i) => {
+  if (b > maxSampleBytes[i]) {
+    fail(`「${EXPECT_ENTRY[i].name}」示例图 ${Math.round(b / 1024)}KB 超过上限 ${Math.round(maxSampleBytes[i] / 1024)}KB`)
+  }
+})
+// 6 张胶片网页用样例约 1.1MB + Color Walk 成品样图约 0.8MB：上限 2.2MB
+if (entryTotal > 2200 * 1024) fail(`入口页示例图合计 ${(entryTotal / 1024).toFixed(0)}KB，超过 2.2MB`)
 if (entry.fileInputs !== 1) fail(`入口页应只有一个（画廊共用的）文件选择框，实际 ${entry.fileInputs} 个`)
 if (!entry.noEditor) fail('入口页不应出现编辑页控件（裁剪/预览/缩略图/导出栏）')
 if (!entry.noPickers) fail('入口页顶部不应出现边框/方向选择器')
-console.log(`✓ 入口页：${entry.count} 张边框卡片，每种边框各一张示例成品图（${entry.cards.map((c) => `${c.name} ${c.w}x${c.h}`).join(' / ')}，合计 ${(entryTotal / 1024).toFixed(0)}KB），无编辑页控件`)
+console.log(`✓ 入口页：${entry.count} 张边框卡片（6 张胶片 + Color Walk 成品样图，合计 ${(entryTotal / 1024).toFixed(0)}KB），无编辑页控件`)
 
-// 1e) 入口页手机布局（320 / 360 / 390px）：两列卡片；舞台随卡片宽度变矮、示例图铺满卡片
-//     （不能是窄卡片配 300px 高舞台的小图），卡片内文字不得横向溢出
+// 1e) 入口页手机布局（320 / 360 / 390px）：两列卡片；胶片舞台随卡片宽度变矮、
+//     Color Walk 按 5:7 成品样图增高；卡片内文字不得横向溢出
 const mobileReports = []
 for (const width of [320, 360, 390]) {
   await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true })
@@ -396,6 +411,8 @@ for (const width of [320, 360, 390]) {
       return {
         left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: r.width,
         stageW: s.width, stageH: s.height, imgW: i.width, imgH: i.height,
+        // Color Walk 与胶片模板一样使用静态成品样图
+        sample: !!sample,
         // 卡片内文字不得横向溢出
         overflow: c.scrollWidth - c.clientWidth,
       }
@@ -407,19 +424,28 @@ for (const width of [320, 360, 390]) {
     }
   })()`)
   const where = `手机 ${width}px 入口页`
-  const [m0, m1, m2, m3, m4, m5] = entryMobile.rows
+  const [m0, m1, m2, m3, m4, m5, m6] = entryMobile.rows
   if (entryMobile.vw !== width) fail(`${where}：视口应为 ${width}px，实际 ${entryMobile.vw}`)
   if (entryMobile.pageW > width) fail(`${where}：出现横向滚动，页面宽 ${entryMobile.pageW}`)
   if (Math.abs(m0.top - m1.top) > 1 || m1.left < m0.right) fail(`${where}：前两张卡片应并排成一行，实际 ${JSON.stringify([m0, m1])}`)
   if (Math.abs(m2.top - m3.top) > 1 || m3.left < m2.right) fail(`${where}：中间两张卡片应并排成一行，实际 ${JSON.stringify([m2, m3])}`)
   if (m2.top < m0.bottom) fail(`${where}：卡片应排成多行，实际第一行底 ${m0.bottom}、第二行顶 ${m2.top}`)
   if (Math.abs(m4.top - m5.top) > 1 || m5.left < m4.right) fail(`${where}：方形两张卡片应并排成第三行，实际 ${JSON.stringify([m4, m5])}`)
-  if (m4.top < m2.bottom) fail(`${where}：卡片应排成三行，实际第二行底 ${m2.bottom}、第三行顶 ${m4.top}`)
+  if (m4.top < m2.bottom) fail(`${where}：卡片应排成多行，实际第二行底 ${m2.bottom}、第三行顶 ${m4.top}`)
+  if (m6.top < m4.bottom) fail(`${where}：Color Walk 卡片应另起一行，实际第三行底 ${m4.bottom}、Color Walk 顶 ${m6.top}`)
+  if (!m6.sample) fail(`${where}：Color Walk 卡片应显示静态成品样图`)
+if (m6.imgH <= 0 || Math.abs(m6.imgW / m6.imgH - 5 / 7) > 0.02) {
+  fail(`${where}：Color Walk 样图应保持 5:7，实际 ${m6.imgW}x${m6.imgH}`)
+}
   if (entryMobile.rows.some((r) => r.w < width * 0.4)) {
     fail(`${where}：两列下每张卡片宽应 ≥40% 视口，实际 ${entryMobile.rows.map((r) => Math.round(r.w)).join(' / ')}`)
   }
-  if (entryMobile.rows.some((r) => r.stageH > r.stageW * 1.1)) {
-    fail(`${where}：舞台应随卡片宽度变矮（高 ≤ 1.1×宽），实际 ${entryMobile.rows.map((r) => `${Math.round(r.stageW)}x${Math.round(r.stageH)}`).join(' / ')}`)
+  // 胶片样例按 21:20 舞台高度；Color Walk 成品样图为 5:7，最后一行单独成行，允许舞台随样图增高
+  if (entryMobile.rows.slice(0, 6).some((r) => r.stageH > r.stageW * 1.1)) {
+    fail(`${where}：胶片舞台应随卡片宽度变矮（高 ≤ 1.1×宽），实际 ${entryMobile.rows.slice(0, 6).map((r) => `${Math.round(r.stageW)}x${Math.round(r.stageH)}`).join(' / ')}`)
+  }
+  if (m6.stageH > m6.stageW * 1.5) {
+    fail(`${where}：Color Walk 舞台应按 5:7 样图增高（高 ≤ 1.5×宽），实际 ${Math.round(m6.stageW)}x${Math.round(m6.stageH)}`)
   }
   // 最高的示例（135 全孔 21:20）撑满舞台高度，最宽的示例（XPan 黑边 67:26）撑满舞台宽度
   if (m0.imgH < m0.stageH * 0.85) fail(`${where}：「135 全孔」示例图应撑满舞台高度，实际图高 ${m0.imgH} / 舞台高 ${m0.stageH}`)
@@ -429,7 +455,7 @@ for (const width of [320, 360, 390]) {
 }
 await send('Emulation.clearDeviceMetricsOverride')
 await sleep(400)
-console.log(`✓ 入口页手机布局：两列两行，示例图铺满卡片、文字无溢出（${mobileReports.join('；')}）`)
+console.log(`✓ 入口页手机布局：两列多行（胶片 3 行 + Color Walk 1 行），成品样图正常显示、文字无溢出（${mobileReports.join('；')}）`)
 
 // 2) DOM 流程：入口页点卡片 → 文件选择 → 进入编辑页 → 预览 → 裁剪框拖拽缩放
 const flow = await evalJS(`(async () => {
@@ -1368,6 +1394,54 @@ if (!square.receiptNote.includes('已套用到其他 1 张图片')) fail(`方形
 if (square.staleNote.includes('已套用')) fail(`应用后再调白框滑块（模板未变）回执应失效，实际「${square.staleNote}」`)
 if (!square.receiptAgain.includes('已套用到其他 1 张图片')) fail(`再次应用后回执应重新出现，实际「${square.receiptAgain}」`)
 console.log(`✓ 大师边框2：黑线版 1:1 双滑块（默认 2.4%/0.45%）实时驱动画布 ${square.w0}→${square.marginPreview.w}px，白框版隐藏黑线滑块；应用复制模板+滑块值（同模板也复制 5→8），朝向不变；裁剪标题「${square.lineTitle}」，调滑块后回执失效、再应用恢复`)
+
+// 10) 移动端：入口文案不再提拖拽（触屏没有拖放场景），导出栏隐藏「批量方式」下拉框、固定逐张
+await send('Page.enable')
+await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+await send('Emulation.setEmulatedMedia', {
+  media: 'screen',
+  features: [
+    { name: 'hover', value: 'none' },
+    { name: 'pointer', value: 'coarse' },
+  ],
+})
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+await send('Page.reload')
+const mobileUi = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const t0 = performance.now()
+  while (performance.now() - t0 < 15000 && !document.querySelector('.tpl-card')) await wait(100)
+  const lead = document.querySelector('.entry__lead')?.textContent ?? ''
+  const touch = matchMedia('(hover: none) and (pointer: coarse)').matches
+  const input = document.querySelector('.tpl-grid input[type=file]')
+  input.click = () => {}
+  document.querySelectorAll('.tpl-card')[0].click()
+  const c = document.createElement('canvas')
+  c.width = 800; c.height = 600
+  const cx = c.getContext('2d')
+  cx.fillStyle = '#00ff00'; cx.fillRect(0, 0, 800, 600)
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+  const dt = new DataTransfer()
+  dt.items.add(new File([blob], 'mobile.png', { type: 'image/png' }))
+  input.files = dt.files
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  await wait(1500)
+  return {
+    touch,
+    lead,
+    hasEditor: !!document.querySelector('.editor'),
+    batchSelect: !!document.querySelector('select[aria-label="批量导出方式"]'),
+    hints: [...document.querySelectorAll('.export-bar__dims')].map((n) => n.textContent),
+  }
+})()`)
+if (!mobileUi.touch) fail('触屏模拟未生效（matchMedia 仍为桌面），无法验证移动端文案')
+if (mobileUi.lead.includes('拖')) fail(`移动端入口文案不应再提拖拽：「${mobileUi.lead}」`)
+if (!mobileUi.lead.includes('点击卡片并选择照片后开始')) fail(`移动端入口文案应引导点击卡片选图：「${mobileUi.lead}」`)
+if (!mobileUi.hasEditor) fail('移动端选图后未进入编辑页')
+if (mobileUi.batchSelect) fail('移动端不应出现「批量导出方式」下拉框')
+const batchHint = mobileUi.hints.find((t) => t.startsWith('批量：逐张'))
+if (!batchHint) fail(`移动端应固定逐张导出，实际 ${JSON.stringify(mobileUi.hints)}`)
+console.log(`✓ 移动端：入口文案「${mobileUi.lead}」，导出栏隐藏批量方式下拉框（${batchHint}）`)
 
 console.log('冒烟验证全部通过')
 ws.close()
