@@ -30,6 +30,7 @@ import {
   resolveOrientation,
   squareLayout,
   templateRatio,
+  withPerfSettings,
   withSquareSettings,
 } from './geometry'
 
@@ -148,7 +149,7 @@ describe('outputSize 导出尺寸（比例语义）', () => {
   })
 })
 
-describe('perfSoftParams 孔缘柔光参数', () => {
+describe('perfSoftParams 孔缘柔光参数（双层光学柔边）', () => {
   it('σ 随孔宽线性缩放（预览/导出相对观感一致）', () => {
     const a = perfSoftParams(220)
     const b = perfSoftParams(110)
@@ -158,7 +159,7 @@ describe('perfSoftParams 孔缘柔光参数', () => {
   })
 
   it('极小孔宽触发 σ 下限，防止退化为硬边', () => {
-    const p = perfSoftParams(36.6)
+    const p = perfSoftParams(10)
     expect(p.sigma).toBe(PERF_SOFT_MIN)
     expect(p.blur).toBeGreaterThanOrEqual(1)
   })
@@ -167,17 +168,39 @@ describe('perfSoftParams 孔缘柔光参数', () => {
     expect(perfSoftParams(220).blur).toBeCloseTo(perfSoftParams(220).sigma * 2, 6)
   })
 
-  it('pad 容纳 3σ 高斯尾部', () => {
+  it('pad 容纳核心羽化与背光漫射 3σ 高斯尾部', () => {
     const p = perfSoftParams(220)
-    expect(p.pad).toBe(Math.ceil(3 * p.sigma) + 1)
-    expect(p.pad).toBeGreaterThanOrEqual(3 * p.sigma)
+    const maxSigma = Math.max(p.sigma, p.haloSigma)
+    expect(p.pad).toBe(Math.ceil(3 * maxSigma) + 1)
+    expect(p.pad).toBeGreaterThanOrEqual(3 * maxSigma)
   })
 
-  it('锚点数值：孔宽 220px → σ≈1.54 / blur≈3.08 / pad=6', () => {
-    const p = perfSoftParams(220)
-    expect(p.sigma).toBeCloseTo(1.54, 2)
-    expect(p.blur).toBeCloseTo(3.08, 2)
-    expect(p.pad).toBe(6)
+  it('默认柔化度（50）锚点数值：孔宽 220px → σ≈4.84 / haloSigma≈6.16 / pad=20', () => {
+    const p = perfSoftParams(220, 50)
+    expect(p.sigma).toBeCloseTo(4.84, 2)
+    expect(p.blur).toBeCloseTo(9.68, 2)
+    expect(p.haloSigma).toBeCloseTo(6.16, 2)
+    expect(p.haloAlpha).toBeCloseTo(0.14, 2)
+    expect(p.pad).toBe(20)
+  })
+
+  it('柔化度滑块单调性：0（锐利无光晕）→ 50（自然透扫）→ 100（柔和光晕）递增', () => {
+    const crisp = perfSoftParams(200, 0)
+    const mid = perfSoftParams(200, 50)
+    const soft = perfSoftParams(200, 100)
+    expect(crisp.haloAlpha).toBe(0)
+    expect(crisp.haloSigma).toBe(0)
+    expect(mid.sigma).toBeGreaterThan(crisp.sigma)
+    expect(soft.sigma).toBeGreaterThan(mid.sigma)
+    expect(soft.haloAlpha).toBeGreaterThan(mid.haloAlpha)
+    expect(soft.pad).toBeGreaterThan(mid.pad)
+  })
+
+  it('withPerfSettings 物化齿孔柔化度且不污染原模板或方形模板', () => {
+    const t = withPerfSettings(FILM_135, { softness: 80 })
+    expect(t.perf?.softness).toBe(80)
+    expect(FILM_135.perf?.softness).toBeUndefined()
+    expect(withPerfSettings(SQUARE_LINE, { softness: 80 })).toBe(SQUARE_LINE)
   })
 
   it('单调性：孔宽更大 → σ/pad 不减', () => {

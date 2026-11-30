@@ -27,6 +27,7 @@ function makeCtx() {
   const ctx = {
     calls,
     fillStyle: '',
+    globalAlpha: 1,
     shadowColor: '',
     shadowBlur: 0,
     shadowOffsetX: 0,
@@ -43,6 +44,7 @@ function makeCtx() {
     closePath: () => rec('closePath'),
     moveTo: (...a: number[]) => rec('moveTo', a),
     lineTo: (...a: number[]) => rec('lineTo', a),
+    quadraticCurveTo: (...a: number[]) => rec('quadraticCurveTo', a),
     arc: (...a: number[]) => rec('arc', a),
     arcTo: (...a: number[]) => rec('arcTo', a),
     rect: (...a: number[]) => rec('rect', a),
@@ -158,10 +160,10 @@ describe('renderFramed 黑边分支（片基 → 居中成像 → 外裁齿孔�
     const tiles = canvases[0].ctx.calls.filter((c) => c.op === 'drawImage' && c.args[0] !== src)
     expect(tiles).toHaveLength(16)
     // drawImage(tile, 0, 0, tw, th, dx, dy, tw, th)：dy = 孔排 y - pad，锁定精确镜像坐标
-    // s = 3800/38 = 100px/mm；cut = 2.2mm→220px，ph = 2.79mm→279px，pad = 6（短边 198px，σ=1.386）
-    // 顶排 y=-220 → dy=-226；底排 y=2600-279+220=2541 → dy=2535
-    expect(tiles[0].args[6] as number).toBeCloseTo(-226, 6)
-    expect(tiles[8].args[6] as number).toBeCloseTo(2535, 6)
+    // s = 3800/38 = 100px/mm；cut = 2.2mm→220px，ph = 2.79mm→279px，pad = 18（短边 198px，默认柔化 50）
+    // 顶排 y=-220 → dy=-238；底排 y=2600-279+220=2541 → dy=2523
+    expect(tiles[0].args[6] as number).toBeCloseTo(-238, 6)
+    expect(tiles[8].args[6] as number).toBeCloseTo(2523, 6)
   })
 
   it('纵向外裁：左列 sprite 负 x 绘制被裁，右列镜像', () => {
@@ -172,10 +174,10 @@ describe('renderFramed 黑边分支（片基 → 居中成像 → 外裁齿孔�
     const tiles = canvases[0].ctx.calls.filter((c) => c.op === 'drawImage' && c.args[0] !== src)
     expect(tiles).toHaveLength(16)
     // dx = 孔列 x - pad，锁定精确镜像坐标；s = 2600/26 = 100px/mm
-    // cut = 2.2mm→220px，pw = 2.79mm→279px（纵向宽高已交换），pad = 6（短边 198px）
-    // 左列 x=-220 → dx=-226；右列 x=2600-279+220=2541 → dx=2535
-    expect(tiles[0].args[5] as number).toBeCloseTo(-226, 6)
-    expect(tiles[8].args[5] as number).toBeCloseTo(2535, 6)
+    // cut = 2.2mm→220px，pw = 2.79mm→279px（纵向宽高已交换），pad = 18（短边 198px）
+    // 左列 x=-220 → dx=-238；右列 x=2600-279+220=2541 → dx=2523
+    expect(tiles[0].args[5] as number).toBeCloseTo(-238, 6)
+    expect(tiles[8].args[5] as number).toBeCloseTo(2523, 6)
   })
 
   it('XPan 黑边端孔完整：首孔 x=163.5、末孔右缘 6536.5 < 6700（14 孔）', () => {
@@ -185,11 +187,11 @@ describe('renderFramed 黑边分支（片基 → 居中成像 → 外裁齿孔�
     const tiles = canvases[0].ctx.calls.filter((c) => c.op === 'drawImage' && c.args[0] !== src)
     expect(tiles).toHaveLength(28)
     // s = 6700/67 = 100px/mm；排总长 13×4.75+1.98 = 63.73mm < 67mm，端孔不再外裁
-    // 首孔 x = (6700-6373)/2 = 163.5 → dx = 157.5（pad = 6）
-    expect(tiles[0].args[5] as number).toBeCloseTo(157.5, 6)
-    // 末孔 x = 163.5 + 13×475 = 6338.5 → dx = 6332.5，孔右缘 6536.5 < 6700（端留黑 1.635mm）
-    expect(tiles[13].args[5] as number).toBeCloseTo(6332.5, 6)
-    // sprite 右缘（dx + tile 宽 210）同样落画布内，柔边不被裁
+    // 首孔 x = (6700-6373)/2 = 163.5 → dx = 145.5（pad = 18）
+    expect(tiles[0].args[5] as number).toBeCloseTo(145.5, 6)
+    // 末孔 x = 163.5 + 13×475 = 6338.5 → dx = 6320.5，孔右缘 6536.5 < 6700（端留黑 1.635mm）
+    expect(tiles[13].args[5] as number).toBeCloseTo(6320.5, 6)
+    // sprite 右缘（dx + tile 宽 234）同样落画布内，柔边与漫射微光晕不被裁
     expect((tiles[13].args[5] as number) + (tiles[13].args[7] as number)).toBeLessThan(6700)
   })
 })

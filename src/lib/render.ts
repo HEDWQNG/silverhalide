@@ -19,9 +19,9 @@ function createCanvas(w: number, h: number): HTMLCanvasElement | null {
 
 /**
  * KS-1866 齿孔路径（调用方负责 beginPath）：
- * 长边两侧平直，短边两端为外凸圆弧，弧高 arcRise。
+ * 长边两侧平直，短边两端为外凸圆弧（弧高 arcRise），四角带冲孔模具微圆角过渡（Fillet），
+ * 消除直边与浅圆弧硬交产生的数码折角感。
  * horizontal=false：竖直孔，上下边为弧；horizontal=true：横向孔，左右边为弧。
- * 圆弧经过短边两端点与边中点，不是四角圆角矩形。
  */
 function perfHolePath(
   ctx: CanvasRenderingContext2D,
@@ -33,7 +33,8 @@ function perfHolePath(
   horizontal = false,
 ): void {
   const short = horizontal ? h : w
-  const a = Math.min(arcRise, (horizontal ? w : h) / 2)
+  const long = horizontal ? w : h
+  const a = Math.min(arcRise, long / 2)
   if (a <= 0.01) {
     ctx.rect(x, y, w, h)
     return
@@ -42,36 +43,74 @@ function perfHolePath(
   const R = perfArcRadius(short, a)
   if (horizontal) {
     const cy = y + h / 2
-    // 右弧圆心在右边左侧 R 处，端点相对圆心的角度
     const angT = Math.atan2(-half, R - a)
     const angB = Math.atan2(half, R - a)
-    ctx.moveTo(x + a, y)
-    ctx.lineTo(x + w - a, y) // 上侧直边
-    ctx.arc(x + w - R, cy, R, angT, angB) // 右弧：上 → 下，经过右顶点
-    ctx.lineTo(x + a, y + h) // 下侧直边
-    ctx.arc(x + R, cy, R, Math.PI - angB, Math.PI - angT) // 左弧：下 → 上，经过左顶点
+    const d = Math.min(short * 0.085, (w - 2 * a) * 0.25, R * (angB - angT) * 0.18)
+    if (d <= 0.05) {
+      ctx.moveTo(x + a, y)
+      ctx.lineTo(x + w - a, y)
+      ctx.arc(x + w - R, cy, R, angT, angB)
+      ctx.lineTo(x + a, y + h)
+      ctx.arc(x + R, cy, R, Math.PI - angB, Math.PI - angT)
+      ctx.closePath()
+      return
+    }
+    const dAng = d / R
+    const rT1 = angT + dAng
+    const rB1 = angB - dAng
+    const lB1 = Math.PI - angB + dAng
+    const lT1 = Math.PI - angT - dAng
+    const rCx = x + w - R
+    const lCx = x + R
+    ctx.moveTo(x + a + d, y)
+    ctx.lineTo(x + w - a - d, y)
+    ctx.quadraticCurveTo(x + w - a, y, rCx + R * Math.cos(rT1), cy + R * Math.sin(rT1))
+    ctx.arc(rCx, cy, R, rT1, rB1)
+    ctx.quadraticCurveTo(x + w - a, y + h, x + w - a - d, y + h)
+    ctx.lineTo(x + a + d, y + h)
+    ctx.quadraticCurveTo(x + a, y + h, lCx + R * Math.cos(lB1), cy + R * Math.sin(lB1))
+    ctx.arc(lCx, cy, R, lB1, lT1)
+    ctx.quadraticCurveTo(x + a, y, x + a + d, y)
     ctx.closePath()
     return
   }
   const cx = x + w / 2
-  // 上弧圆心在顶边下方 R 处，端点相对圆心的角度
   const angR = Math.atan2(a - R, half)
   const angL = Math.atan2(a - R, -half)
-  ctx.moveTo(x, y + a)
-  ctx.arc(cx, y + R, R, angL, angR) // 上弧：左 → 右，经过顶点
-  ctx.lineTo(x + w, y + h - a) // 右侧直边
-  ctx.arc(cx, y + h - R, R, -angR, Math.PI + angR) // 下弧：右 → 左，经过底点
-  ctx.closePath() // 左侧直边
+  const d = Math.min(short * 0.085, (h - 2 * a) * 0.25, R * (angR - angL) * 0.18)
+  if (d <= 0.05) {
+    ctx.moveTo(x, y + a)
+    ctx.arc(cx, y + R, R, angL, angR)
+    ctx.lineTo(x + w, y + h - a)
+    ctx.arc(cx, y + h - R, R, -angR, Math.PI + angR)
+    ctx.closePath()
+    return
+  }
+  const dAng = d / R
+  const angL1 = angL + dAng
+  const angR1 = angR - dAng
+  const botR1 = -angR + dAng
+  const botL1 = Math.PI + angR - dAng
+  const tCy = y + R
+  const bCy = y + h - R
+  ctx.moveTo(x, y + a + d)
+  ctx.quadraticCurveTo(x, y + a, cx + R * Math.cos(angL1), tCy + R * Math.sin(angL1))
+  ctx.arc(cx, tCy, R, angL1, angR1)
+  ctx.quadraticCurveTo(x + w, y + a, x + w, y + a + d)
+  ctx.lineTo(x + w, y + h - a - d)
+  ctx.quadraticCurveTo(x + w, y + h - a, cx + R * Math.cos(botR1), bCy + R * Math.sin(botR1))
+  ctx.arc(cx, bCy, R, botR1, botL1)
+  ctx.quadraticCurveTo(x, y + h - a, x, y + h - a - d)
+  ctx.closePath()
 }
 
 /**
- * 构建一张「高斯柔边白孔」sprite，全部齿孔复用（holeRects 保证孔几何全同）。
+ * 构建一张「双层光学柔边齿孔」sprite，全部齿孔复用（holeRects 保证孔几何全同）。
  *
- * 阴影离屏技巧：canvas 阴影是 σ=shadowBlur/2 的真高斯模糊，全浏览器支持
- * （含旧 iOS Safari，ctx.filter 则不可用）。把孔形本体移到画布左侧外、
- * 阴影精确落在 tile 内，得到孔内纯白、孔缘高斯渐变的单一轮廓——
- * 柔边本身即抗锯齿，无需超采样；σ 随孔宽线性缩放（极小尺寸受 σ 下限保护，预览略偏软）。
- * 不用独立外光层（宽白晕会形成「贴纸感」），也不用缩小再放大（锯齿根源）。
+ * 阴影离屏技巧：canvas 阴影是 σ=shadowBlur/2 的真高斯模糊，全浏览器支持（含旧 iOS Safari）。
+ * 把孔形本体移到画布左侧外、阴影精确落在 tile 内：
+ * 1) 底层微漫射光晕（haloAlpha + 较宽 haloBlur）：模拟扫描仪背光在冲孔片基边缘的光学散射；
+ * 2) 表层核心切口羽化（不透明 + 适中 blur）：孔内纯白饱满、孔缘平滑过渡，彻底告别刀切硬边。
  */
 function buildPerfSprite(
   template: FilmTemplate,
@@ -80,18 +119,32 @@ function buildPerfSprite(
   arcRise: number,
   horizontal: boolean,
 ): { tile: HTMLCanvasElement; pad: number } | null {
-  const { blur, pad } = perfSoftParams(Math.min(pw, ph))
+  const softness = template.perf?.softness ?? 50
+  const { blur, haloBlur, haloAlpha, pad } = perfSoftParams(Math.min(pw, ph), softness)
   const tw = Math.ceil(pw) + pad * 2
   const th = Math.ceil(ph) + pad * 2
   const tile = createCanvas(tw, th)
   const tctx = tile?.getContext('2d')
   if (!tile || !tctx) return null
   const off = tw + pad // 本体整体移到画布左侧外，阴影恰好落在 (pad, pad)
+  tctx.fillStyle = template.holeFill
   tctx.shadowColor = template.holeFill
-  tctx.shadowBlur = blur // 规范：σ = shadowBlur / 2
   tctx.shadowOffsetX = off
   tctx.shadowOffsetY = 0
-  tctx.fillStyle = template.holeFill
+
+  // 第一层：扫描背光边缘微漫射层（低透明度柔和光晕）
+  if (haloAlpha > 0 && haloBlur > 0) {
+    tctx.save()
+    tctx.globalAlpha = haloAlpha
+    tctx.shadowBlur = haloBlur
+    tctx.beginPath()
+    perfHolePath(tctx, pad - off, pad, pw, ph, arcRise, horizontal)
+    tctx.fill()
+    tctx.restore()
+  }
+
+  // 第二层：物理切口主体羽化层（孔心不透明纯白，边缘自然柔化）
+  tctx.shadowBlur = blur
   tctx.beginPath()
   perfHolePath(tctx, pad - off, pad, pw, ph, arcRise, horizontal)
   tctx.fill()

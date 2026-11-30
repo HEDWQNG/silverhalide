@@ -1,3 +1,5 @@
+import { IosInstallBanner } from './IosInstallBanner'
+import { ModeTabs, type WorkspaceTab } from './ModeTabs'
 import { TemplateGallery } from './TemplateGallery'
 import { isMobileUi } from '../lib/platform'
 import { useColorWalkStore } from '../store/colorWalk'
@@ -12,6 +14,8 @@ interface EntryPageProps {
   onResume: () => void
   /** 回到正在编辑的 Color Walk */
   onResumeColorWalk: () => void
+  /** 切换顶部功能 Tab */
+  onSwitchTab: (tab: WorkspaceTab) => void
   /** Color Walk 导入失败信息 */
   colorWalkError: string
 }
@@ -22,6 +26,7 @@ export function EntryPage({
   onStartColorWalk,
   onResume,
   onResumeColorWalk,
+  onSwitchTab,
   colorWalkError,
 }: EntryPageProps) {
   const itemCount = useStore((s) => s.items.length)
@@ -54,6 +59,9 @@ export function EntryPage({
           )}
         </div>
       </header>
+
+      <IosInstallBanner />
+      <ModeTabs active="entry" onChange={onSwitchTab} />
 
       <p className="entry__lead">
         {mobile

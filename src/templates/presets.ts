@@ -75,6 +75,10 @@ export const XPAN_NORMAL: FilmTemplate = {
 export const SQUARE_MARGIN_MAX = 20
 export const SQUARE_LINE_MAX = 2
 
+/** 齿孔边缘柔化度默认值与上限（0..100，50 为自然透扫默认观感） */
+export const PERF_SOFTNESS_DEFAULT = 50
+export const PERF_SOFTNESS_MAX = 100
+
 /**
  * 大师边框1（边框一，方形黑线）：1:1 白框 + 图片边缘黑色线条，无齿孔无边字。
  * 默认值按 ex4.jpg 实测校准：窄白边（长边两端）2.4%、黑线 0.45%；

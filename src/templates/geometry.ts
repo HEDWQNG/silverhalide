@@ -218,18 +218,58 @@ export function withSquareSettings(
   return { ...t, square: { ...t.square, marginPct: settings.marginPct, linePct: settings.linePct } }
 }
 
-/** 孔缘柔光 σ 占孔宽比例（约 0.7%）：是「过渡」不是「光晕」，10%–90% 过渡宽约为孔宽 1.8% */
-export const PERF_SOFT_RATIO = 0.007
+/** 把每图齿孔柔化覆盖值物化进 perf 规格（仅含齿孔的胶片模板生效；方形模板/缺省覆盖值恒等返回） */
+export function withPerfSettings(
+  t: FilmTemplate,
+  settings?: { softness: number },
+): FilmTemplate {
+  if (!t.perf || !settings) return t
+  return { ...t, perf: { ...t.perf, softness: settings.softness } }
+}
+
+/** 默认柔化度（50）下孔缘羽化 σ 占孔宽比例（约 2.2%）：呈现自然冲孔羽化过渡，消除生硬数码感 */
+export const PERF_SOFT_RATIO = 0.022
 /** σ 下限（像素）：极小输出时防止 shadowBlur 趋近 0 退化为硬边阴影 */
 export const PERF_SOFT_MIN = 0.5
 
+export interface PerfSoftResult {
+  /** 核心切口边缘高斯羽化 σ（px） */
+  sigma: number
+  /** 核心切口 shadowBlur（= 2σ） */
+  blur: number
+  /** 扫描背光漫射微光晕 σ（px，softness=0 时为 0） */
+  haloSigma: number
+  /** 漫射微光晕 shadowBlur（= 2×haloSigma） */
+  haloBlur: number
+  /** 漫射微光晕不透明度（0..0.28） */
+  haloAlpha: number
+  /** tile 安全边距，完整容纳 3σ 高斯尾部，保证柔光不被截断 */
+  pad: number
+}
+
 /**
- * 孔缘柔光参数：canvas 阴影为 σ = shadowBlur/2 的真高斯模糊。
- * pad 容纳 3σ（99.7%）尾部，保证柔光不被 tile 边界截断。
+ * 孔缘光学柔化参数（双层模型：核心物理切口羽化 + 背光漫射微光晕）：
+ * - softness 取值 0..100，默认 50（k = softness / 50 = 1）
+ * - k=0（最锐利）仅保留极细微抗锯齿过渡；k=1（默认）呈现自然胶片透扫边缘；k=2（柔和）增强背光漫射感
  */
-export function perfSoftParams(holeWidthPx: number): { sigma: number; blur: number; pad: number } {
-  const sigma = Math.max(PERF_SOFT_MIN, holeWidthPx * PERF_SOFT_RATIO)
-  return { sigma, blur: sigma * 2, pad: Math.ceil(sigma * 3) + 1 }
+export function perfSoftParams(holeWidthPx: number, softness = 50): PerfSoftResult {
+  const clamped = Number.isFinite(softness) ? Math.min(100, Math.max(0, softness)) : 50
+  const k = clamped / 50 // 0..2，默认 50 时 k=1
+  const minRatio = 0.005
+  const edgeRatio = minRatio + (PERF_SOFT_RATIO - minRatio) * k
+  const sigma = Math.max(PERF_SOFT_MIN, holeWidthPx * edgeRatio)
+  const haloRatio = 0.028 * k
+  const haloSigma = k > 0 ? Math.max(PERF_SOFT_MIN, holeWidthPx * haloRatio) : 0
+  const haloAlpha = Math.min(0.28, 0.14 * k)
+  const maxSigma = Math.max(sigma, haloSigma)
+  return {
+    sigma,
+    blur: sigma * 2,
+    haloSigma,
+    haloBlur: haloSigma * 2,
+    haloAlpha,
+    pad: Math.ceil(maxSigma * 3) + 1,
+  }
 }
 
 /** 按目标比例计算源图居中裁剪区（像素） */

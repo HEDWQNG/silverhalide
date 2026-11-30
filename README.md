@@ -1,8 +1,31 @@
-# Silverhalide · 创意胶片边框
+# Silverhalide · 创意胶片边框与拼图
 
-纯前端 Web 工具：入口页选择边框 → 批量导入本地图片 → 固定比例裁剪 → 添加胶片齿孔 / 方形白框边框 → 导出。
-另有 **Color Walk** 海报模板：单张照片 → 自动取色 → 标题/日期/拍摄设备排版 → 导出图片。
-图片全程本地处理，无后端；支持移动端与 PC。
+纯前端本地图像处理工具（支持 **macOS 原生 `.app`、iPhone PWA、Windows `.exe`、Android `.apk` 与浏览器**）：
+- **胶片边框与方形白框**：批量导入本地照片（Mac / iPhone 原生支持直接导入 `.heic` 原图）→ 裁剪 → 双层光学柔边齿孔边框（支持齿孔边缘柔化度滑块微调） / 大师方形白框 → 导出。
+- **Color Walk 海报**：单张照片 → 自动提取主色渐变 → EXIF 拍摄日期/设备排版 → 导出海报。
+- **宫格拼图（独立 Tab）**：支持**任意数量照片**拼图，内置 4 / 6 / 9 宫格等大网格与大小混排主流模板、主流画布比例（`1:1` / `3:4` / `4:3` / `9:16` / `16:9` / `2:3` / `3:2`）、边距/间距/圆角/底色调节，支持格内拖拽平移、滚轮/滑块缩放与两格互换。
+- **长拼图 · 横图拼竖屏（独立 Tab）**：专为「把 3 张（或多张）横屏照片竖着拼成一张竖屏长图在手机上全屏观看」打造，内置电影宽银幕黑底（`2.35:1`）、手机满屏三连（`16:9`）、相机白框（`3:2`）与原图无裁切长拼预设，亦支持左右横向长卷。
+图片全程本地处理，无后端。
+
+## macOS 原生应用与 iPhone 使用（Makefile 一键编译）
+
+无需安装庞大的 Xcode.app，仅依赖 macOS Command Line Tools 自带的 `swiftc` 即可编出 **约 2.6MB** 的原生 `Silverhalide.app`（Swift + AppKit + `WKWebView`）：
+
+```bash
+make mac          # 一键构建前端并编译出双架构原生 release/Silverhalide.app（同时支持 M1~M4 与 Intel）
+make mac-run      # 编译并直接启动 macOS 应用
+make mac-install  # 编译并安装到本机 /Applications/Silverhalide.app
+make mac-dmg      # 生成可发给朋友的通用安装包 release/Silverhalide-macOS.dmg（含拖拽快捷方式与去拦截脚本）
+make iphone       # 构建并启动局域网服务，终端打印局域网地址供 iPhone Safari 打开并「添加到主屏幕」
+make android      # 构建 Android APK（需本机具备 JDK 21 + Android SDK，或直接走 GitHub Actions 云端出包）
+make win          # 构建 Windows EXE（需在 Windows 下运行，或直接走 GitHub Actions 云端出包）
+make test         # 运行全部 Vitest 单元测试
+```
+
+- **macOS 分享 `.dmg` 说明**：`make mac-dmg` 编出的是 `arm64 + x86_64` Universal 通用包，M 芯片与 Intel Mac 都能直接安装。因未购买 Apple 每年 $99 开发者公证，朋友通过微信/浏览器下载首次打开若提示「已损坏 / 未验证开发者」，只需双击 DMG 内附带的 `解除首次打开拦截.command`（或在终端执行 `xattr -cr /Applications/Silverhalide.app`）即可永久放行。
+- **macOS 导出落盘**：点击导出直接无感保存到系统 `~/Downloads/Silverhalide/` 目录（顶栏菜单 `⌘O` 可一键在 Finder 打开该目录）。
+- **iPhone 最简安装（GitHub Pages / HTTPS 永久离线 PWA）**：推送代码到 GitHub 后，`.github/workflows/build-all.yml` 会自动将最新版本部署到 **GitHub Pages**（需在仓库 `Settings → Pages → Source` 选为 `GitHub Actions`）。以后在任何地方用 iPhone Safari 打开该 HTTPS 链接，点底部分享按钮 → **「添加到主屏幕」**，即成为独立全屏 App（断网秒开、导出直接唤起系统面板一键存相册）。局域网内也可随时执行 `make iphone`。
+- **云端四端全自动出包（GitHub Actions）**：`.github/workflows/build-all.yml` 会在每次推送或手动触发时，在云端自动并行产出 **macOS Universal `.dmg` + Windows `.exe` + Android `.apk` + GitHub Pages PWA**，无需在本机折腾跨平台编译环境。
 
 
 ## 开发

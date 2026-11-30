@@ -15,3 +15,12 @@ export function isMobileUi(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
   return window.matchMedia('(hover: none) and (pointer: coarse)').matches
 }
+
+/** 是否运行在 iPhone / iPad 的 Safari 或桌面主屏幕 PWA 中（优先使用系统分享面板一键「存储图像」进相册） */
+export function isIosWeb(): boolean {
+  if (isNativeApp() || typeof navigator === 'undefined') return false
+  const ua = navigator.userAgent || ''
+  if (/iPhone|iPad|iPod/i.test(ua)) return true
+  // iPadOS 桌面模式 UA 显示为 MacIntel，但具备多点触控
+  return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1
+}

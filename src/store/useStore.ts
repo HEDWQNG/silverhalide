@@ -1,5 +1,12 @@
 import { create } from 'zustand'
-import { FILM_135, SQUARE_LINE_MAX, SQUARE_MARGIN_MAX, getTemplate } from '../templates/presets'
+import {
+  FILM_135,
+  PERF_SOFTNESS_DEFAULT,
+  PERF_SOFTNESS_MAX,
+  SQUARE_LINE_MAX,
+  SQUARE_MARGIN_MAX,
+  getTemplate,
+} from '../templates/presets'
 import type { OrientationMode } from '../templates/types'
 import { cropRatio, orientTemplate, resolveOrientation } from '../templates/geometry'
 import { defaultCrop, type NormRect } from '../lib/crop'
@@ -10,6 +17,11 @@ import { uniformValue } from './uniform'
 export interface SquareSettings {
   marginPct: number
   linePct: number
+}
+
+/** 胶片齿孔柔化滑块每图覆盖值（0..100） */
+export interface PerfSettings {
+  softness: number
 }
 
 export interface ImageItem {
@@ -30,6 +42,8 @@ export interface ImageItem {
   crop: NormRect
   /** 方形边框滑块覆盖值；缺省 = 模板 square 默认值（仅方形模板有意义） */
   squareSettings?: SquareSettings
+  /** 齿孔边缘柔化度覆盖值；缺省 = PERF_SOFTNESS_DEFAULT（仅胶片齿孔模板有意义） */
+  perfSettings?: PerfSettings
 }
 
 interface ExportProgress {
@@ -53,7 +67,9 @@ interface Store {
   setItemTemplate: (id: string, templateId: string) => void
   /** 只修改单张图片的方形滑块（合并覆盖值并按上限钳制，不动其他图片） */
   setItemSquareSettings: (id: string, patch: Partial<SquareSettings>) => void
-  /** 应用至其他图片：把该图的边框与方形滑块值套用到其余图片（不改各图朝向/裁剪）；返回其他图片数 */
+  /** 只修改单张图片的齿孔柔化度滑块（按上限钳制，不动其他图片） */
+  setItemPerfSettings: (id: string, patch: Partial<PerfSettings>) => void
+  /** 应用至其他图片：把该图的边框与滑块值套用到其余图片（不改各图朝向/裁剪）；返回其他图片数 */
   applyTemplateToOthers: (id: string) => number
   /** 只修改单张图片的方向（不动其他图片） */
   setItemOrientation: (id: string, mode: OrientationMode) => void
@@ -107,19 +123,24 @@ function withTemplate(item: ImageItem, templateId: string): ImageItem {
 }
 
 /**
- * 把源图边框 + 方形滑块覆盖值套用到目标图：同模板也同步覆盖值（withTemplate 同值早退会漏）；
- * 仅源模板为方形且有覆盖值时复制——胶片源上残留的覆盖值（方形→胶片切换保留）不得带给目标；
- * 其余情况清空目标覆盖值（回落模板默认）。裁剪仍按目标图自身朝向/比例变化重置。
+ * 把源图边框 + 方形/齿孔滑块覆盖值套用到目标图：同模板也同步覆盖值（withTemplate 同值早退会漏）；
+ * 仅源模板具备对应规格且有覆盖值时复制——跨类切换残留的覆盖值不得带给目标；
+ * 其余情况清空目标对应覆盖值（回落模板默认）。裁剪仍按目标图自身朝向/比例变化重置。
  */
 function withTemplateFrom(item: ImageItem, source: ImageItem): ImageItem {
-  const next = withAspect(item, source.templateId, item.orientation)
-  if (getTemplate(source.templateId).square && source.squareSettings) {
-    return { ...next, squareSettings: { ...source.squareSettings } }
+  const next = { ...withAspect(item, source.templateId, item.orientation) }
+  const tpl = getTemplate(source.templateId)
+  if (tpl.square && source.squareSettings) {
+    next.squareSettings = { ...source.squareSettings }
+  } else {
+    delete next.squareSettings
   }
-  if (!next.squareSettings) return next
-  const cleared = { ...next }
-  delete cleared.squareSettings
-  return cleared
+  if (tpl.perf && source.perfSettings) {
+    next.perfSettings = { ...source.perfSettings }
+  } else {
+    delete next.perfSettings
+  }
+  return next
 }
 
 /** 滑块百分比钳制到 [0, max] */
@@ -161,15 +182,16 @@ export const useStore = create<Store>((set, get) => ({
         orientation: 'auto' as const,
         crop: { x: 0, y: 0, w: 1, h: 1 },
       }
-      if (isHeic(file)) {
-        items.push({ ...base, width: 0, height: 0, status: 'unsupported' })
-        continue
-      }
       try {
+        // 优先尝试系统原生解码（macOS WKWebView / Safari 与 iPhone PWA 原生支持直接解码 HEIC/HEIF）
         const size = await decodeSize(file)
         items.push({ ...base, ...size, status: 'ready' })
       } catch {
-        URL.revokeObjectURL(base.url)
+        if (isHeic(file)) {
+          items.push({ ...base, width: 0, height: 0, status: 'unsupported' })
+        } else {
+          URL.revokeObjectURL(base.url)
+        }
       }
     }
     if (!items.length) return
@@ -227,6 +249,24 @@ export const useStore = create<Store>((set, get) => ({
           squareSettings: {
             marginPct: clampPct(next.marginPct, SQUARE_MARGIN_MAX),
             linePct: clampPct(next.linePct, SQUARE_LINE_MAX),
+          },
+        }
+      }),
+    }))
+  },
+
+  // 单图齿孔柔化滑块：按 [0, PERF_SOFTNESS_MAX] 钳制，只改这一张
+  setItemPerfSettings: (id, patch) => {
+    set((s) => ({
+      items: s.items.map((i) => {
+        if (i.id !== id) return i
+        const spec = getTemplate(i.templateId).perf
+        const current = i.perfSettings ?? { softness: spec?.softness ?? PERF_SOFTNESS_DEFAULT }
+        const next = { ...current, ...patch }
+        return {
+          ...i,
+          perfSettings: {
+            softness: clampPct(next.softness, PERF_SOFTNESS_MAX),
           },
         }
       }),

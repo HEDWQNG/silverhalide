@@ -600,3 +600,51 @@ describe('currentDefaults 当前默认（新导入图片的沿用值 / 缩略图
     expect(currentDefaults(items, 'film-135')).toEqual({ templateId: 'xpan', orientation: 'auto' })
   })
 })
+
+describe('setItemPerfSettings 齿孔边缘柔化度滑块与同步', () => {
+  it('单图调节柔化度并钳制在 0..100，不影响其他图片', () => {
+    useStore.setState({ items: [makeItem('a', 4000, 3000), makeItem('b', 4000, 3000)] })
+    state().setItemPerfSettings('a', { softness: 85 })
+    expect(state().items[0].perfSettings).toEqual({ softness: 85 })
+    expect(state().items[1].perfSettings).toBeUndefined()
+
+    state().setItemPerfSettings('a', { softness: 160 })
+    expect(state().items[0].perfSettings).toEqual({ softness: 100 })
+    state().setItemPerfSettings('a', { softness: -20 })
+    expect(state().items[0].perfSettings).toEqual({ softness: 0 })
+  })
+
+  it('applyTemplateToOthers 同步胶片模板的齿孔柔化度，切方形模板时清空残留', () => {
+    useStore.setState({
+      items: [
+        { ...makeItem('a', 4000, 3000), perfSettings: { softness: 75 } },
+        makeItem('b', 4000, 3000),
+      ],
+    })
+    state().applyTemplateToOthers('a')
+    expect(state().items[1].perfSettings).toEqual({ softness: 75 })
+
+    // 切到无齿孔的方形模板后再应用：目标不得残留 perfSettings
+    state().setItemTemplate('a', 'square-line')
+    state().applyTemplateToOthers('a')
+    expect(state().items[1].perfSettings).toBeUndefined()
+  })
+})
+
+describe('HEIC/HEIF 原生解码优先与降级', () => {
+  it('系统支持解码（如 macOS/iOS）时 HEIC 正常变为 ready', async () => {
+    const heicFile = new File(['x'], 'iphone.heic', { type: 'image/heic' })
+    await state().addFiles([heicFile])
+    expect(state().items).toHaveLength(1)
+    expect(state().items[0].status).toBe('ready')
+    expect(state().items[0].width).toBe(4000)
+  })
+
+  it('系统不支持解码时 HEIC 标记为 unsupported 供界面提示', async () => {
+    vi.mocked(decodeSize).mockRejectedValueOnce(new Error('decode failed'))
+    const heicFile = new File(['x'], 'iphone.heic', { type: 'image/heic' })
+    await state().addFiles([heicFile])
+    expect(state().items).toHaveLength(1)
+    expect(state().items[0].status).toBe('unsupported')
+  })
+})

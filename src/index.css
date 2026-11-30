@@ -22,7 +22,7 @@ body {
 .app {
   max-width: 1100px;
   margin: 0 auto;
-  padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  padding: max(16px, env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1151,5 +1151,522 @@ body {
   .tpl-card__ratio,
   .tpl-card__desc {
     font-size: 11px;
+  }
+}
+
+/* ── 顶部工作区 Tab 切换 ── */
+.mode-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow-x: auto;
+}
+
+.mode-tabs__btn {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.mode-tabs__btn:hover {
+  color: var(--text);
+}
+
+.mode-tabs__btn.is-active {
+  background: var(--accent);
+  color: #1a1408;
+  font-weight: 600;
+}
+
+.mode-tabs__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  background: rgb(255 255 255 / 0.14);
+  color: inherit;
+}
+
+.mode-tabs__btn.is-active .mode-tabs__badge {
+  background: rgb(26 20 8 / 0.18);
+}
+
+/* ── 宫格拼图 & 长拼图工作区 ── */
+.collage-workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 14px;
+}
+
+.panel.is-drop-over {
+  border-color: var(--accent);
+}
+
+.collage-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.collage-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  min-height: 360px;
+  max-height: 68vh;
+  overflow: auto;
+  background: #0d0d0d;
+  border-radius: 10px;
+  border: 1px solid #262626;
+}
+
+.collage-stage__inner {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+}
+
+.collage-stage__canvas {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 62vh;
+  border-radius: 3px;
+  box-shadow: 0 6px 28px rgb(0 0 0 / 0.55);
+}
+
+.collage-slot-hit {
+  position: absolute;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  border: 2px solid transparent;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.collage-slot-hit:active {
+  cursor: grabbing;
+}
+
+.collage-slot-hit:hover {
+  border-color: rgb(232 176 75 / 0.55);
+}
+
+.collage-slot-hit.is-selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.6);
+}
+
+.collage-slot-hit.is-swap-source {
+  border-style: dashed;
+  border-color: var(--accent);
+}
+
+.collage-slot-hit.is-swap-target {
+  cursor: pointer;
+  border: 2px dashed rgb(255 255 255 / 0.85);
+  background: rgb(232 176 75 / 0.16);
+}
+
+.collage-slot-hit__index {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #fff;
+  background: rgb(0 0 0 / 0.65);
+  border: 1px solid rgb(255 255 255 / 0.22);
+  cursor: move;
+  touch-action: none;
+  opacity: 0.72;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.collage-slot-hit__index:hover {
+  opacity: 1;
+  background: var(--accent);
+  color: #1a1408;
+}
+
+.collage-slot-hit:hover .collage-slot-hit__index,
+.collage-slot-hit.is-selected .collage-slot-hit__index,
+.collage-slot-hit.is-swap-target .collage-slot-hit__index {
+  opacity: 1;
+}
+
+.collage-slot-hit__swap-tip {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #1a1408;
+  background: var(--accent);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.collage-cell-toolbar {
+  margin-top: 10px;
+  padding: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.collage-cell-toolbar__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.collage-cell-toolbar__title {
+  font-size: 12px;
+  color: var(--text);
+  font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collage-cell-toolbar__btns {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.collage-thumbs {
+  margin-top: 10px;
+}
+
+.collage-add-thumb {
+  flex: 0 0 72px;
+  height: 72px;
+  border-radius: 8px;
+  border: 1px dashed var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.collage-add-thumb:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.collage-section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.collage-layout-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.collage-layout-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text);
+  cursor: pointer;
+  text-align: center;
+}
+
+.collage-layout-btn:hover {
+  border-color: rgb(232 176 75 / 0.6);
+}
+
+.collage-layout-btn.is-active {
+  border-color: var(--accent);
+  background: rgb(232 176 75 / 0.12);
+}
+
+.collage-layout-btn__icon {
+  position: relative;
+  display: block;
+  width: 38px;
+  height: 38px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.collage-layout-btn__cell {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--bg);
+  background: var(--muted);
+  border-radius: 2px;
+}
+
+.collage-layout-btn.is-active .collage-layout-btn__cell {
+  background: var(--accent);
+}
+
+.collage-layout-btn__name {
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.collage-layout-btn__tag {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.collage-bg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stitch-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.stitch-preset-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 9px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.stitch-preset-btn:hover {
+  border-color: var(--accent);
+}
+
+.stitch-preset-btn strong {
+  font-size: 12px;
+}
+
+.stitch-preset-btn span {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+/* ── 拖拽排序缩略图 & 画布拖拽换位浮层 ── */
+.collage-strip-label {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.thumb--sortable {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.thumb--sortable:active {
+  cursor: grabbing;
+}
+
+.thumb--sortable.is-dragging-sort {
+  border-color: var(--accent);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.75), 0 0 0 2px var(--accent);
+  opacity: 0.94;
+}
+
+.thumb__drag-bar {
+  cursor: grab;
+  touch-action: none;
+  letter-spacing: 0.5px;
+}
+
+.collage-drag-ghost {
+  position: fixed;
+  z-index: 1200;
+  transform: translate(-50%, calc(-100% - 14px));
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #1a1408;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.55);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* ── iOS Safari 添加到主屏幕引导条 ── */
+.ios-pwa-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: rgb(232 176 75 / 0.12);
+  border: 1px solid rgb(232 176 75 / 0.45);
+  border-radius: 11px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.ios-pwa-banner__text strong {
+  color: var(--accent);
+}
+
+.ios-pwa-banner__close {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.1);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* 桌面端默认隐藏移动端专用子标签栏，完整展示全部面板 */
+.mobile-tool-tabs {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  /* 修复 iOS Safari 点击 <16px 输入框/下拉框自动放大视口的问题 */
+  .cw-input,
+  .template-select,
+  .export-bar__format select {
+    font-size: 16px;
+  }
+
+  /* 拼图与长拼图移动端：顶部吸顶预览 + 紧凑分页控制栏，调参数时始终看得见实时画面 */
+  .collage-preview-panel {
+    position: sticky;
+    top: max(6px, env(safe-area-inset-top));
+    z-index: 25;
+    padding: 10px;
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.65);
+  }
+
+  .collage-preview-panel .collage-stage {
+    min-height: 180px;
+    max-height: 40dvh;
+    padding: 8px;
+  }
+
+  .collage-preview-panel .collage-stage__canvas {
+    max-height: 36dvh;
+  }
+
+  .mobile-tool-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    padding: 4px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+  }
+
+  .mobile-tool-tabs__btn {
+    padding: 8px 4px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .mobile-tool-tabs__btn.is-active {
+    background: var(--accent);
+    color: #1a1408;
+    font-weight: 600;
+  }
+
+  /* 移动端仅展开当前选中的工具分组，消除长页面反复上下滚动 */
+  .collage-order-block,
+  .collage-ctrl-panel,
+  .collage-sub-group {
+    display: none;
+  }
+
+  .collage-order-block.is-mobile-open,
+  .collage-ctrl-panel.is-mobile-open,
+  .collage-sub-group.is-mobile-open {
+    display: block;
+  }
+
+  .collage-cell-toolbar__btns .btn--tiny {
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .mode-tabs__btn {
+    padding: 8px 8px;
+    font-size: 12.5px;
+  }
+
+  .stitch-preset-grid {
+    grid-template-columns: 1fr;
   }
 }

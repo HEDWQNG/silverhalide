@@ -25,7 +25,7 @@ export function EditorPage({ onBack }: { onBack: () => void }) {
       ) : (
         <>
           {selected?.status === 'unsupported' ? (
-            <p className="notice">「{selected.name}」为 HEIC/HEIF 格式，当前版本暂不支持，请转换为 JPG 后导入。</p>
+            <p className="notice">「{selected.name}」为 HEIC/HEIF 格式，当前环境不支持原生解码，建议在 Mac / iPhone 打开或转换为 JPG 后导入。</p>
           ) : (
             <main className="editor">
               <CropPanel />

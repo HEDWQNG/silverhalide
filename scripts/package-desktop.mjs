@@ -7,7 +7,7 @@
  * 用法：node scripts/package-desktop.mjs [--makensis <makensis.exe 路径>]
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -16,20 +16,26 @@ const ICON = join(ROOT, 'build', 'icon.ico')
 const NSI = join(ROOT, 'desktop', 'setup.nsi')
 const RELEASE = join(ROOT, 'release')
 
-// makensis 由 electron-builder 的缓存提供，避免再装一套 NSIS
+// 依次查找命令行参数、标准 NSIS 安装路径、electron-builder 缓存
 const argIndex = process.argv.indexOf('--makensis')
-const MAKENSIS = argIndex > -1
-  ? resolve(process.argv[argIndex + 1])
-  : 'C:/Users/Administrator/AppData/Local/electron-builder/Cache/nsis-3.0.4.1/nsis-3.0.4.1-w8az6/makensis.exe'
+const MAKENSIS_CANDIDATES = [
+  argIndex > -1 ? resolve(process.argv[argIndex + 1]) : '',
+  'C:/Program Files (x86)/NSIS/makensis.exe',
+  'C:/Program Files/NSIS/makensis.exe',
+  'C:/Users/Administrator/AppData/Local/electron-builder/Cache/nsis-3.0.4.1/nsis-3.0.4.1-w8az6/makensis.exe',
+].filter(Boolean)
+const MAKENSIS = MAKENSIS_CANDIDATES.find((p) => existsSync(p)) || MAKENSIS_CANDIDATES[0]
 
 if (!existsSync(MAKENSIS)) {
-  console.error(`找不到 makensis：${MAKENSIS}\n可用 --makensis 指定，或安装 NSIS。`)
+  console.error(`找不到 makensis：${MAKENSIS}\n可用 --makensis 指定，或安装 NSIS 3.x。`)
   process.exit(1)
 }
 if (!existsSync(join(OUT_DIR, 'Silverhalide.exe'))) {
   console.error('未找到 desktop/out/Silverhalide.exe，请先执行 node scripts/build-desktop.mjs')
   process.exit(1)
 }
+
+mkdirSync(RELEASE, { recursive: true })
 
 const version = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version
 

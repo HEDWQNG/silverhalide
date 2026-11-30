@@ -1,0 +1,149 @@
+name: Multi-Platform Build & iPhone PWA Deploy
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  # 1) 单元测试 + 构建前端 / iPhone PWA 静态包
+  build-web:
+    name: Web & iPhone PWA Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/make-icon.mjs
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  # 1b) 自动部署到 GitHub Pages（iPhone 用 Safari 打开该 HTTPS 链接即可「添加到主屏幕」永久离线使用）
+  deploy-pwa:
+    name: Deploy iPhone PWA to GitHub Pages
+    needs: build-web
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  # 2) macOS 双架构通用 DMG（同时支持 Apple M1~M4 与 Intel Mac）
+  build-macos:
+    name: macOS Universal DMG (arm64 + x86_64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: make mac-dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Silverhalide-macOS-Universal-DMG
+          path: release/Silverhalide-macOS.dmg
+
+  # 3) Windows 极小体积安装包（.NET Framework 4.8 + WebView2 + NSIS，约 2MB）
+  build-windows:
+    name: Windows Setup EXE
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Prepare Roslyn & WebView2 SDK + NSIS
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP "win-tools"
+          New-Item -ItemType Directory -Force -Path $tools | Out-Null
+
+          Invoke-WebRequest -Uri "https://globalcdn.nuget.org/packages/microsoft.net.compilers.toolset.4.11.0.nupkg" -OutFile "$tools/roslyn.zip"
+          Expand-Archive -Path "$tools/roslyn.zip" -DestinationPath "$tools/roslyn" -Force
+
+          Invoke-WebRequest -Uri "https://globalcdn.nuget.org/packages/microsoft.web.webview2.1.0.2903.40.nupkg" -OutFile "$tools/webview2.zip"
+          Expand-Archive -Path "$tools/webview2.zip" -DestinationPath "$tools/webview2" -Force
+
+          if (-not (Test-Path "C:/Program Files (x86)/NSIS/makensis.exe") -and -not (Test-Path "C:/Program Files/NSIS/makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+      - name: Build Windows Host & NSIS Installer
+        shell: pwsh
+        run: |
+          node scripts/make-icon.mjs
+          npm run build
+          node scripts/build-desktop.mjs --tools "$env:RUNNER_TEMP/win-tools"
+          node scripts/package-desktop.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Silverhalide-Windows-Setup-EXE
+          path: release/Silverhalide-Setup-*.exe
+
+  # 4) Android APK（Capacitor 7 + Gradle + JDK 21）
+  build-android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - run: npm ci
+      - name: Build Android APK
+        run: |
+          node scripts/make-icon.mjs
+          npm run android:sync
+          chmod +x android/gradlew
+          cd android && ./gradlew assembleDebug
+          mkdir -p ../release
+          cp app/build/outputs/apk/debug/*.apk ../release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Silverhalide-Android-APK
+          path: release/*.apk
+
+  # 5) 推送 v* 标签时自动创建 GitHub Release 并挂载三端安装包
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-macos, build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/Silverhalide-macOS.dmg
+            artifacts/Silverhalide-Setup-*.exe
+            artifacts/*.apk
+          generate_release_notes: true

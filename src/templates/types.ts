@@ -26,6 +26,10 @@ export interface PerfSpec {
    * 露出宽度 w-edgeCut；缺省走 edgeMargin 完整孔形排布。
    */
   edgeCut?: number
+  /**
+   * 齿孔边缘柔化度（0..100，默认 50）：控制物理冲孔边缘羽化过渡与扫描背光微漫射光晕强度。
+   */
+  softness?: number
 }
 
 /** 片框方向：landscape 齿孔上下横排，portrait 齿孔左右竖排 */

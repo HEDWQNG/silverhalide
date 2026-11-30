@@ -1,16 +1,29 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getTemplate } from '../templates/presets'
-import { cropRatio, cropRatioLabel, orientTemplate, resolveOrientation, withSquareSettings } from '../templates/geometry'
+import {
+  cropRatio,
+  cropRatioLabel,
+  orientTemplate,
+  resolveOrientation,
+  withPerfSettings,
+  withSquareSettings,
+} from '../templates/geometry'
 import { PREVIEW_MAX_EDGE } from '../lib/export'
-import { useSelectedItem, useStore, type SquareSettings as SquareSettingsOverride } from '../store/useStore'
+import {
+  useSelectedItem,
+  useStore,
+  type PerfSettings as PerfSettingsOverride,
+  type SquareSettings as SquareSettingsOverride,
+} from '../store/useStore'
 import { CropBox } from './CropBox'
 import { FramedCanvas } from './FramedCanvas'
 import { OrientationToggle } from './OrientationPicker'
+import { PerfSettings } from './PerfSettings'
 import { TemplatePicker } from './TemplatePicker'
 import { PreviewOverlay } from './PreviewOverlay'
 import { SquareSettings } from './SquareSettings'
 
-/** 按选中图自身边框与方向取有效模板，并物化方形滑块覆盖值（useMemo 稳定引用，避免预览 effect 空转） */
+/** 按选中图自身边框与方向取有效模板，并物化方形/齿孔滑块覆盖值（useMemo 稳定引用，避免预览 effect 空转） */
 function useOrientedTemplate() {
   const item = useSelectedItem()
   // 未选中任何图片时的兜底模板（此时裁剪面板不渲染，仅保证 hook 入参合法）
@@ -20,9 +33,14 @@ function useOrientedTemplate() {
   const w = item?.width ?? 0
   const h = item?.height ?? 0
   const squareSettings = item?.squareSettings
+  const perfSettings = item?.perfSettings
   return useMemo(
-    () => withSquareSettings(orientTemplate(getTemplate(templateId), resolveOrientation(mode, w, h)), squareSettings),
-    [templateId, mode, w, h, squareSettings],
+    () =>
+      withPerfSettings(
+        withSquareSettings(orientTemplate(getTemplate(templateId), resolveOrientation(mode, w, h)), squareSettings),
+        perfSettings,
+      ),
+    [templateId, mode, w, h, squareSettings, perfSettings],
   )
 }
 
@@ -32,19 +50,26 @@ interface ApplyToOthersProps {
 }
 
 /**
- * 「应用至其他图片」：把当前图的边框与白框/黑线设置套用到其余图片（不改各图朝向），原地给出回执。
+ * 「应用至其他图片」：把当前图的边框与参数设置套用到其余图片（不改各图朝向），原地给出回执。
  * 调用方按图片 id 挂载：切换图片即重新挂载，回执自动清空。
  */
 function ApplyToOthers({ itemId, templateId }: ApplyToOthersProps) {
   const applyTemplateToOthers = useStore((s) => s.applyTemplateToOthers)
   const otherCount = useStore((s) => Math.max(0, s.items.length - 1))
   const squareSettings = useStore((s) => s.items.find((i) => i.id === itemId)?.squareSettings)
-  const [applied, setApplied] = useState<{ templateId: string; count: number; squareSettings?: SquareSettingsOverride } | null>(null)
+  const perfSettings = useStore((s) => s.items.find((i) => i.id === itemId)?.perfSettings)
+  const [applied, setApplied] = useState<{
+    templateId: string
+    count: number
+    squareSettings?: SquareSettingsOverride
+    perfSettings?: PerfSettingsOverride
+  } | null>(null)
 
-  // 回执只在当前图边框与白框/黑线滑块均未再变动时展示，避免误导（之后手动改了本图边框或滑块值就不再显示）
+  // 回执只在当前图边框与滑块均未再变动时展示，避免误导
   const settingsUnchanged =
     applied?.squareSettings?.marginPct === squareSettings?.marginPct &&
-    applied?.squareSettings?.linePct === squareSettings?.linePct
+    applied?.squareSettings?.linePct === squareSettings?.linePct &&
+    applied?.perfSettings?.softness === perfSettings?.softness
   const receipt =
     applied?.templateId === templateId && settingsUnchanged ? `已套用到其他 ${applied.count} 张图片` : ''
 
@@ -54,13 +79,15 @@ function ApplyToOthers({ itemId, templateId }: ApplyToOthersProps) {
         type="button"
         className="btn btn--small"
         disabled={otherCount === 0}
-        title="把当前图片的边框与白框/黑线设置应用到其他全部图片，不改各图朝向"
-        onClick={() => setApplied({ templateId, squareSettings, count: applyTemplateToOthers(itemId) })}
+        title="把当前图片的边框与滑块参数应用到其他全部图片，不改各图朝向"
+        onClick={() =>
+          setApplied({ templateId, squareSettings, perfSettings, count: applyTemplateToOthers(itemId) })
+        }
       >
         应用至其他图片
       </button>
       <span className="panel__actions-note" role="status">
-        {receipt || (otherCount === 0 ? '没有其他图片' : '只换边框与白框/黑线设置，不改各图朝向')}
+        {receipt || (otherCount === 0 ? '没有其他图片' : '同步边框与参数设置，不改各图朝向')}
       </span>
     </div>
   )
@@ -100,6 +127,7 @@ export function CropPanel() {
         </div>
       </div>
       <ApplyToOthers key={item.id} itemId={item.id} templateId={item.templateId} />
+      {template.perf && <PerfSettings item={item} template={template} />}
       {template.square && <SquareSettings item={item} template={template} />}
       <div className="cropper-wrap">
         <CropBox

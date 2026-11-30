@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
+import { CollagePage } from './components/CollagePage'
 import { ColorWalkPage } from './components/ColorWalkPage'
 import { EditorPage } from './components/EditorPage'
 import { EntryPage } from './components/EntryPage'
+import { IosInstallBanner } from './components/IosInstallBanner'
+import { LongStitchPage } from './components/LongStitchPage'
+import { ModeTabs, type WorkspaceTab } from './components/ModeTabs'
 import { prepareColorWalkMedia } from './lib/colorWalkMedia'
 import { isNativeApp } from './lib/platform'
 import { useColorWalkStore } from './store/colorWalk'
 import { useStore } from './store/useStore'
 
 export default function App() {
-  const [view, setView] = useState<'entry' | 'editor' | 'colorwalk'>('entry')
+  const [view, setView] = useState<'entry' | 'editor' | 'colorwalk' | 'collage' | 'stitch'>('entry')
   // Color Walk 导入失败时在入口页展示（不弹窗打断）
   const [entryError, setEntryError] = useState('')
   // 返回键监听只注册一次，用 ref 读取当前页面避免闭包快照
@@ -79,8 +83,40 @@ export default function App() {
     }
   }
 
+  const switchTab = (tab: WorkspaceTab) => {
+    setEntryError('')
+    setView(tab)
+  }
+
   if (view === 'colorwalk') return <ColorWalkPage onBack={() => setView('entry')} />
-  return view === 'entry' ? (
+  if (view === 'editor') return <EditorPage onBack={() => setView('entry')} />
+  if (view === 'collage') {
+    return (
+      <div className="app">
+        <header className="header">
+          <h1 className="header__title">Silverhalide</h1>
+          <span className="header__note">支持任意张数拼图 · 4 / 6 / 9 等大与大小混排</span>
+        </header>
+        <IosInstallBanner />
+        <ModeTabs active="collage" onChange={switchTab} />
+        <CollagePage />
+      </div>
+    )
+  }
+  if (view === 'stitch') {
+    return (
+      <div className="app">
+        <header className="header">
+          <h1 className="header__title">Silverhalide</h1>
+          <span className="header__note">横屏照片竖向拼接 · 手机全屏观看利器</span>
+        </header>
+        <IosInstallBanner />
+        <ModeTabs active="stitch" onChange={switchTab} />
+        <LongStitchPage />
+      </div>
+    )
+  }
+  return (
     <EntryPage
       onStart={startBatch}
       onStartColorWalk={startColorWalk}
@@ -92,9 +128,8 @@ export default function App() {
         setEntryError('')
         setView('colorwalk')
       }}
+      onSwitchTab={switchTab}
       colorWalkError={entryError}
     />
-  ) : (
-    <EditorPage onBack={() => setView('entry')} />
   )
 }

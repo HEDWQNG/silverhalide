@@ -17,7 +17,10 @@
     "android:open": "cap open android",
     "android:icons": "node scripts/make-android-icons.mjs",
     "android:assets": "capacitor-assets generate --android && npm run android:icons",
-    "desktop:build": "npm run build && node scripts/build-desktop.mjs"
+    "desktop:build": "npm run build && node scripts/build-desktop.mjs",
+    "mac:build": "make mac",
+    "mac:run": "make mac-run",
+    "pwa:serve": "make iphone"
   },
   "dependencies": {
     "@capacitor/app": "^7.1.2",

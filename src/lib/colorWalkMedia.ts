@@ -45,10 +45,9 @@ export async function prepareColorWalkMedia(
   file: File,
 ): Promise<{ media: ColorWalkMedia; palette: string[] }> {
   if (!isImageFile(file)) throw new Error('请选择照片文件')
-  if (isHeic(file)) throw new Error('暂不支持 HEIC/HEIF，请转换为 JPG 后导入')
   const url = URL.createObjectURL(file)
   try {
-    // 尺寸/EXIF/取色互不依赖，并行读取缩短导入等待
+    // 尺寸/EXIF/取色互不依赖，并行读取缩短导入等待；macOS / iOS 原生支持解码 HEIC
     const [size, exif, palette] = await Promise.all([
       decodeSize(file),
       readPhotoExif(file),
@@ -66,6 +65,9 @@ export async function prepareColorWalkMedia(
     return { media, palette }
   } catch (e) {
     URL.revokeObjectURL(url)
+    if (isHeic(file)) {
+      throw new Error('当前环境不支持直接解码 HEIC/HEIF，建议在 Mac / iPhone 打开或先转为 JPG')
+    }
     throw e instanceof Error ? e : new Error('照片加载失败')
   }
 }

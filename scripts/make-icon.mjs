@@ -10,7 +10,19 @@ import { dirname } from 'node:path'
 
 const OUT_PNG = 'build/icon.png'
 const OUT_ICO = 'build/icon.ico'
+const OUT_ICNS = 'build/AppIcon.icns'
+const OUT_APPLE_TOUCH = 'public/apple-touch-icon.png'
+const OUT_PWA_192 = 'public/pwa-192.png'
+const OUT_PWA_512 = 'public/pwa-512.png'
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
+const ICNS_ENTRIES = [
+  { type: 'icp4', size: 16 },
+  { type: 'icp5', size: 32 },
+  { type: 'icp6', size: 64 },
+  { type: 'ic07', size: 128 },
+  { type: 'ic08', size: 256 },
+  { type: 'ic09', size: 512 },
+]
 
 const BG = [0x14, 0x14, 0x14]
 const AMBER = [0xe8, 0xb0, 0x4b]
@@ -26,10 +38,10 @@ function inRoundRect(x, y, x0, y0, x1, y1, r) {
   return dx * dx + dy * dy <= r * r
 }
 
-/** 设计稿坐标下的图层，返回 [r,g,b,a] 或 null */
-function sample(x, y) {
-  // 底板：圆角方块（圆角外透明）
-  if (!inRoundRect(x, y, 0, 0, 512, 512, 110)) return null
+/** 设计稿坐标下的图层，返回 [r,g,b,a] 或 null（opaque=true 时整幅铺满深色底供 iOS 主屏图标使用） */
+function sample(x, y, opaque = false) {
+  // 底板：圆角方块（圆角外透明；iOS touch-icon 需不透明矩形由系统自行裁圆角）
+  if (!opaque && !inRoundRect(x, y, 0, 0, 512, 512, 110)) return null
 
   let color = BG
 
@@ -58,7 +70,7 @@ function sample(x, y) {
 }
 
 /** 按目标尺寸超采样渲染为 RGBA 缓冲 */
-function render(size) {
+function render(size, opaque = false) {
   const big = size * SS
   const scale = 512 / big
   const out = Buffer.alloc(size * size * 4)
@@ -73,7 +85,7 @@ function render(size) {
         for (let sx = 0; sx < SS; sx += 1) {
           const px = (x * SS + sx + 0.5) * scale
           const py = (y * SS + sy + 0.5) * scale
-          const c = sample(px, py)
+          const c = sample(px, py, opaque)
           if (c) {
             // 预乘 alpha 累加，避免边缘黑边
             r += c[0] * c[3]
@@ -168,12 +180,47 @@ function toIco(images) {
   return Buffer.concat([header, ...entries, ...images.map((i) => i.png)])
 }
 
-const png512 = toPng(512, render(512))
+/** macOS ICNS 容器：'icns' 魔数 + PNG 子块（OS X 10.7+ 原生支持 PNG 负载） */
+function toIcns(entries) {
+  const chunks = entries.map(({ type, png }) => {
+    const hdr = Buffer.alloc(8)
+    hdr.write(type, 0, 4, 'ascii')
+    hdr.writeUInt32BE(8 + png.length, 4)
+    return Buffer.concat([hdr, png])
+  })
+  const body = Buffer.concat(chunks)
+  const fileHdr = Buffer.alloc(8)
+  fileHdr.write('icns', 0, 4, 'ascii')
+  fileHdr.writeUInt32BE(8 + body.length, 4)
+  return Buffer.concat([fileHdr, body])
+}
+
+const pngCache = new Map()
+const getPng = (size, opaque = false) => {
+  const key = `${size}:${opaque}`
+  if (!pngCache.has(key)) pngCache.set(key, toPng(size, render(size, opaque)))
+  return pngCache.get(key)
+}
+
+const png512 = getPng(512, false)
 mkdirSync(dirname(OUT_PNG), { recursive: true })
+mkdirSync(dirname(OUT_APPLE_TOUCH), { recursive: true })
 writeFileSync(OUT_PNG, png512)
 
-const images = ICO_SIZES.map((size) => ({ size, png: toPng(size, render(size)) }))
-writeFileSync(OUT_ICO, toIco(images))
+const icoImages = ICO_SIZES.map((size) => ({ size, png: getPng(size, false) }))
+const icoBuf = toIco(icoImages)
+writeFileSync(OUT_ICO, icoBuf)
+
+const icnsBuf = toIcns(ICNS_ENTRIES.map(({ type, size }) => ({ type, png: getPng(size, false) })))
+writeFileSync(OUT_ICNS, icnsBuf)
+
+// iPhone 主屏幕图标与 PWA 图标（不透明深色底，由系统统一裁切超椭圆圆角）
+const appleTouch = getPng(180, true)
+writeFileSync(OUT_APPLE_TOUCH, appleTouch)
+writeFileSync(OUT_PWA_192, getPng(192, true))
+writeFileSync(OUT_PWA_512, getPng(512, true))
 
 console.log(`已生成 ${OUT_PNG}（512×512，${(png512.length / 1024).toFixed(1)}KB）`)
-console.log(`已生成 ${OUT_ICO}（${ICO_SIZES.join('/')}，${(toIco(images).length / 1024).toFixed(1)}KB）`)
+console.log(`已生成 ${OUT_ICO}（${ICO_SIZES.join('/')}，${(icoBuf.length / 1024).toFixed(1)}KB）`)
+console.log(`已生成 ${OUT_ICNS}（macOS .icns，${(icnsBuf.length / 1024).toFixed(1)}KB）`)
+console.log(`已生成 PWA 与 iPhone 主屏图标：${OUT_APPLE_TOUCH} / ${OUT_PWA_192} / ${OUT_PWA_512}`)

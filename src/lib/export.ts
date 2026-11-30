@@ -1,11 +1,11 @@
 import JSZip from 'jszip'
 import type { FilmTemplate, Rect } from '../templates/types'
-import { orientTemplate, resolveOrientation, withSquareSettings } from '../templates/geometry'
+import { orientTemplate, resolveOrientation, withPerfSettings, withSquareSettings } from '../templates/geometry'
 import { getTemplate } from '../templates/presets'
 import { normToPixels } from './crop'
 import { canvasToBlob, renderFramed } from './render'
-import { saveOutput, type SaveTarget } from './save'
-import { isNativeApp } from './platform'
+import { saveOutput, tryShareBatchOnIosWeb, type SaveTarget } from './save'
+import { isIosWeb, isNativeApp } from './platform'
 import type { ImageItem } from '../store/useStore'
 
 /** 预览渲染长边（预览独立于导出比例） */
@@ -52,10 +52,10 @@ export function zipSuffix(items: ImageItem[]): string {
   return kinds.size === 1 ? [...kinds][0] : 'mixed'
 }
 
-/** 按 item 自身边框与方向解析最终片框（批量导出逐张解析，支持混合边框/横竖图）；方形滑块覆盖值一并物化 */
+/** 按 item 自身边框与方向解析最终片框（批量导出逐张解析，支持混合边框/横竖图）；方形/齿孔滑块覆盖值一并物化 */
 export function itemTemplate(item: ImageItem): FilmTemplate {
   const t = orientTemplate(getTemplate(item.templateId), resolveOrientation(item.orientation, item.width, item.height))
-  return withSquareSettings(t, item.squareSettings)
+  return withPerfSettings(withSquareSettings(t, item.squareSettings), item.perfSettings)
 }
 
 /** 批量导出只处理已解码图片；没有可用图片快速失败 */
@@ -216,6 +216,28 @@ export async function exportAllPerImage(
   const ready = readyItems(items)
   const used = new Set<string>()
   const targets: SaveTarget[] = []
+
+  // iPhone / iPad Safari & PWA：先全部渲染，再一次性拉起分享面板「存储 N 张图像」
+  if (isIosWeb()) {
+    const rendered: Array<{ blob: Blob; name: string }> = []
+    for (let i = 0; i < ready.length; i++) {
+      const t = itemTemplate(ready[i])
+      const blob = await renderBlob(ready[i], t, opts)
+      const name = uniqueFileName(used, outName(ready[i], t, opts.format))
+      used.add(name)
+      rendered.push({ blob, name })
+      onProgress(i + 1, ready.length)
+    }
+    if (await tryShareBatchOnIosWeb(rendered)) {
+      return rendered.map(() => 'share')
+    }
+    for (let i = 0; i < rendered.length; i++) {
+      targets.push(await saveOutput(rendered[i].blob, rendered[i].name))
+      if (i < rendered.length - 1) await new Promise((r) => setTimeout(r, DOWNLOAD_GAP_MS))
+    }
+    return targets
+  }
+
   // 下载间隔只对浏览器有意义；原生壳逐张写相册不需要留间隔
   const gap = isNativeApp() ? 0 : DOWNLOAD_GAP_MS
   for (let i = 0; i < ready.length; i++) {
