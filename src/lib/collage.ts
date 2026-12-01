@@ -122,7 +122,7 @@ export interface LongStitchSettings {
 export const DEFAULT_LONG_STITCH_SETTINGS: LongStitchSettings = {
   direction: 'vertical',
   itemAspectId: '16:9',
-  paddingPct: 2.5,
+  paddingPct: 2,
   gapPct: 1.2,
   radiusPct: 0,
   bgColor: '#000000',

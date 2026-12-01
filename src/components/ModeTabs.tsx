@@ -1,18 +1,19 @@
 import { useCollageStore, useLongStitchStore } from '../store/collage'
 import { useStore } from '../store/useStore'
 
-export type WorkspaceTab = 'entry' | 'collage' | 'stitch'
+export type WorkspaceTab = 'entry' | 'collage'
 
 interface ModeTabsProps {
   active: WorkspaceTab
   onChange: (tab: WorkspaceTab) => void
 }
 
-/** 顶栏三大核心工作区 Tab：胶片边框与海报 / 任意数量宫格拼图 / 长拼图（横图拼竖屏） */
+/** 顶栏两大核心工作区 Tab：胶片边框与海报 / 拼图（宫格拼图 + 长拼图，进入后再选具体方式） */
 export function ModeTabs({ active, onChange }: ModeTabsProps) {
   const filmCount = useStore((s) => s.items.length)
   const collageCount = useCollageStore((s) => s.items.length)
   const stitchCount = useLongStitchStore((s) => s.items.length)
+  const collageTotal = collageCount + stitchCount
 
   return (
     <nav className="mode-tabs" aria-label="核心功能切换">
@@ -31,17 +32,8 @@ export function ModeTabs({ active, onChange }: ModeTabsProps) {
         aria-current={active === 'collage' ? 'page' : undefined}
         onClick={() => onChange('collage')}
       >
-        <span>宫格拼图</span>
-        {collageCount > 0 && <span className="mode-tabs__badge">{collageCount}</span>}
-      </button>
-      <button
-        type="button"
-        className={`mode-tabs__btn${active === 'stitch' ? ' is-active' : ''}`}
-        aria-current={active === 'stitch' ? 'page' : undefined}
-        onClick={() => onChange('stitch')}
-      >
-        <span>长拼图（横拼竖）</span>
-        {stitchCount > 0 && <span className="mode-tabs__badge">{stitchCount}</span>}
+        <span>拼图</span>
+        {collageTotal > 0 && <span className="mode-tabs__badge">{collageTotal}</span>}
       </button>
     </nav>
   )

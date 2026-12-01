@@ -106,25 +106,25 @@ export const SQUARE_PLAIN: FilmTemplate = {
 }
 
 /**
- * Color Walk 海报模板：以 1000px 设计宽为基准，上半渐变取色区放标题/日期/设备、
+ * ColorWalk 海报模板：以 1000px 设计宽为基准，上半渐变取色区放标题/日期/设备、
  * 下半完整展示裁剪后的照片。输出高度由裁剪区比例与分割比例动态决定，不再固定 5:7；
  * frame/poster 里的 1400 仅为入口卡片的占位参考值。
  * 不参与胶片齿孔/批量流程，由独立编辑页（ColorWalkPage）渲染；登记在画廊里供入口选择。
  */
 export const COLOR_WALK: FilmTemplate = {
   id: 'color-walk',
-  name: 'Color Walk',
-  shortName: 'Color Walk',
+  name: 'ColorWalk',
+  shortName: 'ColorWalk',
   frame: { w: 1000, h: 1400 },
   holeFill: '#ffffff',
   orientation: 'landscape',
   poster: { w: 1000, h: 1400 },
 }
 
-/** 胶片模板：编辑页「本图边框」下拉只列这些（Color Walk 有独立编辑页，不混入） */
+/** 胶片模板：编辑页「本图边框」下拉只列这些（ColorWalk 有独立编辑页，不混入） */
 export const TEMPLATES: FilmTemplate[] = [FILM_135, XPAN, FILM_135_NORMAL, XPAN_NORMAL, SQUARE_LINE, SQUARE_PLAIN]
 
-/** 入口画廊展示的全部模板（胶片 + Color Walk 海报） */
+/** 入口画廊展示的全部模板（胶片 + ColorWalk 海报） */
 export const GALLERY_TEMPLATES: FilmTemplate[] = [...TEMPLATES, COLOR_WALK]
 
 export function getTemplate(id: string): FilmTemplate {

@@ -18,7 +18,7 @@ interface ColorWalkPreviewProps {
   className?: string
 }
 
-/** Color Walk 实时预览：与导出共用 drawColorWalk，设置/裁剪变化时重绘 */
+/** ColorWalk 实时预览：与导出共用 drawColorWalk，设置/裁剪变化时重绘 */
 export function ColorWalkPreview({
   source,
   settings,

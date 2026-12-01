@@ -63,7 +63,7 @@ const baseOpts = (patch: Partial<ColorWalkRenderOptions> = {}): ColorWalkRenderO
   ...patch,
 })
 
-describe('Color Walk 颜色工具', () => {
+describe('ColorWalk 颜色工具', () => {
   it('hexToRgb 支持三位/六位并拒绝非法值', () => {
     expect(hexToRgb('#fff')).toEqual({ r: 255, g: 255, b: 255 })
     expect(hexToRgb('#c9bba8')).toEqual({ r: 201, g: 187, b: 168 })
@@ -114,7 +114,7 @@ describe('Color Walk 颜色工具', () => {
   })
 })
 
-describe('Color Walk 日期与尺寸', () => {
+describe('ColorWalk 日期与尺寸', () => {
   it('todayIso 使用本地年月日', () => {
     expect(todayIso(new Date(2026, 0, 2))).toBe('2026-01-02')
   })

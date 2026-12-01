@@ -1,6 +1,6 @@
 import type { Rect } from '../templates/types'
 
-/** Color Walk 设计基准宽度（px）：字号按 width / 1000 缩放；输出高度由裁剪比例动态决定 */
+/** ColorWalk 设计基准宽度（px）：字号按 width / 1000 缩放；输出高度由裁剪比例动态决定 */
 export const COLOR_WALK_BASE_W = 1000
 /** 输出宽度范围（px）：不低于设计宽、最高 3000，避免超大裁剪区生成过量画布 */
 export const COLOR_WALK_MIN_W = COLOR_WALK_BASE_W
@@ -25,7 +25,7 @@ export const COLOR_RATIO_DEFAULT = 0.5
 /** 海报衬线字体栈：Playfair 有则用，退回系统宋体/衬线，避免联网加载字体 */
 export const COLOR_WALK_FONT = '"Playfair Display", "Songti SC", "SimSun", Georgia, serif'
 
-/** Color Walk 的可编辑排版设置（画布像素基准，随输出尺寸等比缩放） */
+/** ColorWalk 的可编辑排版设置（画布像素基准，随输出尺寸等比缩放） */
 export interface ColorWalkSettings {
   /** 标题，可留空（留空只画日期/设备） */
   title: string
@@ -47,7 +47,7 @@ export interface ColorWalkSettings {
   colorRatio: number
 }
 
-/** 渲染 Color Walk 所需的全部参数（crop 为源图像素坐标） */
+/** 渲染 ColorWalk 所需的全部参数（crop 为源图像素坐标） */
 export interface ColorWalkRenderOptions extends ColorWalkSettings {
   crop: Rect
 }
@@ -317,7 +317,7 @@ function drawLines(
 }
 
 /**
- * 在给定画布上绘制 Color Walk 成品：
+ * 在给定画布上绘制 ColorWalk 成品：
  * 上半部垂直渐变（color1 → lerp(color1,color2,colorRatio)）承载标题/日期，
  * 下半部完整绘制裁剪区照片（调用方按 colorWalkAspect 传入画布高度，故不会二次裁切）；
  * 文字色按 color1 亮度自动取黑/白。所有尺寸按 width/1000 等比缩放，

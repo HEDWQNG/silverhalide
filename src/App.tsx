@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { CollageHubPage } from './components/CollageHubPage'
 import { CollagePage } from './components/CollagePage'
 import { ColorWalkPage } from './components/ColorWalkPage'
 import { EditorPage } from './components/EditorPage'
@@ -12,8 +13,10 @@ import { useColorWalkStore } from './store/colorWalk'
 import { useStore } from './store/useStore'
 
 export default function App() {
-  const [view, setView] = useState<'entry' | 'editor' | 'colorwalk' | 'collage' | 'stitch'>('entry')
-  // Color Walk 导入失败时在入口页展示（不弹窗打断）
+  const [view, setView] = useState<'entry' | 'editor' | 'colorwalk' | 'collage-hub' | 'collage' | 'stitch'>(
+    'entry',
+  )
+  // ColorWalk 导入失败时在入口页展示（不弹窗打断）
   const [entryError, setEntryError] = useState('')
   // 返回键监听只注册一次，用 ref 读取当前页面避免闭包快照
   const viewRef = useRef(view)
@@ -24,7 +27,7 @@ export default function App() {
     window.scrollTo(0, 0)
   }, [view])
 
-  // 安卓返回键：编辑页/Color Walk 回到入口页，入口页最小化（不直接退出）
+  // 安卓返回键：编辑页/ColorWalk 回到入口页，入口页最小化（不直接退出）
   useEffect(() => {
     if (!isNativeApp()) return
     let disposed = false
@@ -54,19 +57,19 @@ export default function App() {
     const count = useStore.getState().items.length
     if (count > 0 && !window.confirm(`导入新图片将替换正在编辑的 ${count} 张图片（含裁剪调整），是否继续？`)) return
     if (await useStore.getState().startBatch(templateId, files)) {
-      // 导入期间用户可能已进入 Color Walk：不要覆盖当前页面
+      // 导入期间用户可能已进入 ColorWalk：不要覆盖当前页面
       if (viewRef.current === 'entry') setView('editor')
     }
   }
 
-  // Color Walk：单张照片，读取尺寸/EXIF 并自动取色后才进入编辑页
+  // ColorWalk：单张照片，读取尺寸/EXIF 并自动取色后才进入编辑页
   const startColorWalk = async (file: File) => {
     // 读取中重复点击（或连选两次）直接忽略
     if (useColorWalkStore.getState().loading) return
     const existing = useColorWalkStore.getState().media
     if (
       existing &&
-      !window.confirm(`导入新的照片将替换当前 Color Walk（含排版与裁剪），是否继续？`)
+      !window.confirm(`导入新的照片将替换当前 ColorWalk（含排版与裁剪），是否继续？`)
     ) {
       return
     }
@@ -85,11 +88,28 @@ export default function App() {
 
   const switchTab = (tab: WorkspaceTab) => {
     setEntryError('')
-    setView(tab)
+    // 「拼图」Tab 先进入方式选择入口，再选宫格拼图 / 长拼图
+    setView(tab === 'collage' ? 'collage-hub' : 'entry')
   }
 
   if (view === 'colorwalk') return <ColorWalkPage onBack={() => setView('entry')} />
   if (view === 'editor') return <EditorPage onBack={() => setView('entry')} />
+  if (view === 'collage-hub') {
+    return (
+      <div className="app">
+        <header className="header">
+          <h1 className="header__title">Silverhalide</h1>
+          <span className="header__note">宫格拼图 / 长拼图 · 纯本地处理</span>
+        </header>
+        <IosInstallBanner />
+        <ModeTabs active="collage" onChange={switchTab} />
+        <CollageHubPage
+          onOpenGrid={() => setView('collage')}
+          onOpenStitch={() => setView('stitch')}
+        />
+      </div>
+    )
+  }
   if (view === 'collage') {
     return (
       <div className="app">
@@ -111,7 +131,7 @@ export default function App() {
           <span className="header__note">横屏照片竖向拼接 · 手机全屏观看利器</span>
         </header>
         <IosInstallBanner />
-        <ModeTabs active="stitch" onChange={switchTab} />
+        <ModeTabs active="collage" onChange={switchTab} />
         <LongStitchPage />
       </div>
     )

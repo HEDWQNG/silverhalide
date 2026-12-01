@@ -8,15 +8,15 @@ import { useStore } from '../store/useStore'
 interface EntryPageProps {
   /** 入口页选定胶片边框并选好图片（点击卡片选择照片；桌面另支持拖拽） */
   onStart: (templateId: string, files: File[]) => void
-  /** 选定 Color Walk 并选好单张照片 */
+  /** 选定 ColorWalk 并选好单张照片 */
   onStartColorWalk: (file: File) => void
   /** 回到正在编辑的图片 */
   onResume: () => void
-  /** 回到正在编辑的 Color Walk */
+  /** 回到正在编辑的 ColorWalk */
   onResumeColorWalk: () => void
   /** 切换顶部功能 Tab */
   onSwitchTab: (tab: WorkspaceTab) => void
-  /** Color Walk 导入失败信息 */
+  /** ColorWalk 导入失败信息 */
   colorWalkError: string
 }
 
@@ -51,9 +51,9 @@ export function EntryPage({
           )}
           {colorWalkMedia && (
             <>
-              <span className="header__note">Color Walk：{colorWalkMedia.name}</span>
+              <span className="header__note">ColorWalk：{colorWalkMedia.name}</span>
               <button type="button" className="btn btn--small" onClick={onResumeColorWalk}>
-                继续 Color Walk
+                继续 ColorWalk
               </button>
             </>
           )}
@@ -65,8 +65,8 @@ export function EntryPage({
 
       <p className="entry__lead">
         {mobile
-          ? '点击卡片并选择照片后开始：Color Walk 支持单张照片，胶片边框支持批量图片'
-          : '点击卡片选择图片，或直接把图片拖到卡片上：Color Walk 支持照片，胶片边框支持批量图片'}
+          ? '点击卡片并选择照片后开始：ColorWalk 支持单张照片，胶片边框支持批量图片'
+          : '点击卡片选择图片，或直接把图片拖到卡片上：ColorWalk 支持照片，胶片边框支持批量图片'}
       </p>
       {colorWalkError && (
         <p className="entry__error" role="alert">
@@ -74,7 +74,7 @@ export function EntryPage({
         </p>
       )}
       <TemplateGallery onStart={onStart} onStartColorWalk={onStartColorWalk} />
-      <p className="entry__foot">胶片边框支持批量 · Color Walk 单张照片 · 图片仅在本地处理</p>
+      <p className="entry__foot">胶片边框支持批量 · ColorWalk 单张照片 · 图片仅在本地处理</p>
     </div>
   )
 }

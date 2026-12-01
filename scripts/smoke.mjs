@@ -352,11 +352,11 @@ const EXPECT_ENTRY = [
   { name: '大师边框2', ratio: '1:1', frame: 1176 / 1080, file: 'sample6_square-plain.jpg' },
   // Color Walk 使用用户提供的 3000×4200 成品样图；输出比例动态，卡片标签不再写死 5:7
   {
-    name: 'Color Walk',
+    name: 'ColorWalk',
     ratio: '动态比例',
     frame: 5 / 7,
     file: 'sample-Colors,Moments.jpg',
-    label: '使用「Color Walk」选择照片',
+    label: '使用「ColorWalk」选择照片',
     maxWidth: 3000,
     maxBytes: 900 * 1024,
   },

@@ -24,7 +24,7 @@ beforeEach(() => {
   })
 })
 
-describe('Color Walk 默认状态', () => {
+describe('ColorWalk 默认状态', () => {
   it('默认标题/对半分割/40px/兜底配色，设备默认隐藏', () => {
     const s = useColorWalkStore.getState()
     expect(s.settings.title).toBe('Colors, Moments')

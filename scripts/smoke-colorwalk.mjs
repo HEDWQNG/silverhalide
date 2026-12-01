@@ -149,9 +149,9 @@ const imported = await evalJS(`(async () => {
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
   })()
   const card = [...document.querySelectorAll('.tpl-card')].find(
-    (c) => c.querySelector('.tpl-card__name')?.textContent === 'Color Walk',
+    (c) => c.querySelector('.tpl-card__name')?.textContent === 'ColorWalk',
   )
-  if (!card) throw new Error('未找到 Color Walk 卡片')
+  if (!card) throw new Error('未找到 ColorWalk 卡片')
   const input = document.querySelector('.tpl-grid input[type=file]')
   input.click = () => {}
   card.click()
@@ -216,7 +216,8 @@ if (imported.canvas.w < 800 || imported.canvas.h < 1000) fail(`预览画布尺�
 if (!(imported.top[0] > 150 && imported.top[2] < 120)) fail(`顶栏应为红色系渐变，实际 ${imported.top}`)
 if (!(imported.bottomLeft[0] > 150 && imported.bottomLeft[2] < 120)) fail(`照片左下应偏红，实际 ${imported.bottomLeft}`)
 if (!(imported.bottomRight[2] > 130 && imported.bottomRight[0] < 120)) fail(`照片右下应偏蓝，实际 ${imported.bottomRight}`)
-if (imported.swatches.length < 2) fail(`自动取色应产生 ≥2 个色块，实际 ${imported.swatches.length}`)
+if (imported.swatches.length !== 10) fail(`自动取色应补足 10 个色块，实际 ${imported.swatches.length}`)
+if (new Set(imported.swatches).size !== imported.swatches.length) fail('自动取色色块不应重复')
 if (imported.title !== 'Colors, Moments') fail(`默认标题应为 Colors, Moments，实际「${imported.title}」`)
 if (imported.date !== imported.today) fail(`无 EXIF 时日期应回退今天 ${imported.today}，实际 ${imported.date}`)
 if (imported.device !== '') fail(`无 EXIF 时设备名应为空，实际「${imported.device}」`)
@@ -233,7 +234,7 @@ if (Math.abs(imported.cropAspect - 800 / 600) > 0.03) {
 if (Math.abs(imported.canvas.w / imported.canvas.h - 2 / 3) > 0.02) {
   fail(`默认画布应为 2:3（4:3 照片 + 对半分割），实际 ${imported.canvas.w}x${imported.canvas.h}`)
 }
-console.log(`✓ Color Walk 照片导入：画布 ${imported.canvas.w}x${imported.canvas.h}（整张照片 4:3 + 对半分割），自动取色 ${imported.swatches.length} 色，日期回退今天，设备默认隐藏`)
+console.log(`✓ Color Walk 照片导入：画布 ${imported.canvas.w}x${imported.canvas.h}（整张照片 4:3 + 对半分割），自动取色 ${imported.swatches.length} 色（补足到 10），日期回退今天，设备默认隐藏`)
 
 // 1b) 自由裁剪：拖右边只改宽度（不锁比例），双击复位
 const freeCrop = await evalJS(`(async () => {

@@ -483,7 +483,7 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
     expect(XPAN_NORMAL.baseFill).toBe('#000')
   })
 
-  it('Color Walk 登记在画廊但不在胶片模板列表（独立编辑页）', () => {
+  it('ColorWalk 登记在画廊但不在胶片模板列表（独立编辑页）', () => {
     expect(getTemplate('color-walk')).toBe(COLOR_WALK)
     expect(COLOR_WALK.poster).toEqual({ w: 1000, h: 1400 })
     expect(COLOR_WALK.perf).toBeUndefined()

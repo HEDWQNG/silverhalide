@@ -38,7 +38,7 @@ const CROP_RATIOS: ReadonlyArray<{ label: string; aspect: number | null }> = [
 /** 自由拖动后与快捷比例相差小于该值时也高亮 */
 const CROP_RATIO_EPSILON = 0.01
 
-/** Color Walk 编辑页：照片 + 自动取色 + 标题/日期/设备/分割/字号，导出图片 */
+/** ColorWalk 编辑页：照片 + 自动取色 + 标题/日期/设备/分割/字号，导出图片 */
 export function ColorWalkPage({ onBack }: { onBack: () => void }) {
   const media = useColorWalkStore((s) => s.media)
   const settings = useColorWalkStore((s) => s.settings)
@@ -204,7 +204,7 @@ export function ColorWalkPage({ onBack }: { onBack: () => void }) {
   return (
     <div className="app">
       <header className="header">
-        <h1 className="header__title">Color Walk</h1>
+        <h1 className="header__title">ColorWalk</h1>
         <div className="header__controls">
           {media && <span className="header__note">照片：{media.name}</span>}
           <button type="button" className="btn btn--small" onClick={onBack} disabled={disabled}>

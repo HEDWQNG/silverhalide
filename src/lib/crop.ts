@@ -107,7 +107,7 @@ export function applyDrag(
   const growsS = mode === 's' || mode === 'se' || mode === 'sw'
   const growsN = mode === 'n' || mode === 'ne' || mode === 'nw'
 
-  // 自由裁剪：四边/四角各自独立缩放，不锁定比例（Color Walk）
+  // 自由裁剪：四边/四角各自独立缩放，不锁定比例（ColorWalk）
   if (!lockAspect) {
     const min = Math.min(minSize, Math.max(1, bounds.width), Math.max(1, bounds.height))
     let x = start.x

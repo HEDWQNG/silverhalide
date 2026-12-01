@@ -33,7 +33,7 @@ function createExportCanvas(w: number, h: number): { canvas: HTMLCanvasElement; 
 }
 
 /**
- * 导出 Color Walk 图片：按裁剪区原始像素反解输出尺寸（与既有导出「不放大」一致），
+ * 导出 ColorWalk 图片：按裁剪区原始像素反解输出尺寸（与既有导出「不放大」一致），
  * 再走既有 canvasToBlob + saveOutput 落盘（浏览器下载 / 安卓相册）。
  */
 export async function exportColorWalkImage(

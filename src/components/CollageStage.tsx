@@ -5,7 +5,7 @@ import { getPreviewImage } from '../lib/image'
 import { isMobileUi } from '../lib/platform'
 import type { CollagePhotoItem } from '../store/collage'
 
-interface CollageStageProps {
+export interface CollageStageProps {
   items: CollagePhotoItem[]
   selectedId: string | null
   swapSourceId: string | null
@@ -15,6 +15,8 @@ interface CollageStageProps {
   onSwap: (idA: string, idB: string) => void
   onTransformChange: (id: string, patch: Partial<CellTransform>) => void
   onResetTransform: (id: string) => void
+  /** 全屏编辑：铺满视口并去掉预览衬边 */
+  fullscreen?: boolean
 }
 
 /**
@@ -32,6 +34,7 @@ export function CollageStage({
   onSwap,
   onTransformChange,
   onResetTransform,
+  fullscreen = false,
 }: CollageStageProps) {
   const stageInnerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -132,7 +135,7 @@ export function CollageStage({
   }
 
   return (
-    <div className="collage-stage">
+    <div className={`collage-stage${fullscreen ? ' collage-stage--fullscreen' : ''}`}>
       <div ref={stageInnerRef} className="collage-stage__inner">
         <canvas ref={canvasRef} className="collage-stage__canvas" />
         {layoutMeta.rects.slice(0, items.length).map((r, idx) => {

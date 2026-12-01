@@ -53,7 +53,7 @@ export interface SquareSpec {
 }
 
 /**
- * Color Walk 海报画布规格（px）。
+ * ColorWalk 海报画布规格（px）。
  * w 为设计基准宽（字号按它缩放）；h 仅作入口卡片占位参考，
  * 实际输出高度由裁剪区比例与分割比例动态计算。不走胶片齿孔渲染。
  */
@@ -70,7 +70,7 @@ export interface PosterSpec {
  * 黑边模板：imageArea 定义中央标准比例成像区，其余为 baseFill 片基，
  * 齿孔仅落黑带内（edgeCut 外裁样式），无边字。
  * 方形模板：square 定义白框/黑线百分比，无齿孔（perf 缺省），frame 恒 1:1。
- * 海报模板（Color Walk）：poster 定义画布尺寸，由独立编辑页渲染，不参与胶片批量流程。
+ * 海报模板（ColorWalk）：poster 定义画布尺寸，由独立编辑页渲染，不参与胶片批量流程。
  */
 export interface FilmTemplate {
   id: string
@@ -91,6 +91,6 @@ export interface FilmTemplate {
   baseFill?: string
   /** 方形白框规格；存在时走方形渲染分支（白底 → 黑线 → 成像） */
   square?: SquareSpec
-  /** Color Walk 海报画布规格；存在时由独立编辑页渲染，不进入胶片批量流程 */
+  /** ColorWalk 海报画布规格；存在时由独立编辑页渲染，不进入胶片批量流程 */
   poster?: PosterSpec
 }

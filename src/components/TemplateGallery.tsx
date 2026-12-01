@@ -21,7 +21,7 @@ import sampleColorsMoments from '../assets/samples/sample-Colors,Moments.jpg'
 
 /**
  * 各边框的示例成品图（成品直接展示、不再过渲染管线），按模板 id 登记。
- * 六张胶片示例是长边 ≤1440 的网页用版本；Color Walk 使用用户提供的 3000×4200 成品样图。
+ * 六张胶片示例是长边 ≤1440 的网页用版本；ColorWalk 使用用户提供的 3000×4200 成品样图。
  * 新增模板时在这里补登记一张，未登记的模板卡片舞台为空（不合成）。
  */
 const SAMPLES: Record<string, string> = {
@@ -90,7 +90,7 @@ function TemplateCard({ template, onPick, onDrop }: TemplateCardProps) {
       </div>
       <div className="tpl-card__info">
         <span className="tpl-card__name">{template.name}</span>
-        {/* Color Walk 输出高度随裁剪比例与分割比例变化，不展示固定比例 */}
+        {/* ColorWalk 输出高度随裁剪比例与分割比例变化，不展示固定比例 */}
         <span className="tpl-card__ratio">{template.poster ? '动态比例' : ratioLabel(template)}</span>
       </div>
       <span className="tpl-card__desc">{describe(template)}</span>
@@ -102,7 +102,7 @@ function TemplateCard({ template, onPick, onDrop }: TemplateCardProps) {
 interface TemplateGalleryProps {
   /** 胶片边框：用户选定了边框与一批图片（点击卡片选图，或把图片拖到卡片上） */
   onStart: (templateId: string, files: File[]) => void
-  /** Color Walk：单张照片，进入独立海报编辑页 */
+  /** ColorWalk：单张照片，进入独立海报编辑页 */
   onStartColorWalk: (file: File) => void
 }
 
@@ -117,7 +117,7 @@ export function TemplateGallery({ onStart, onStartColorWalk }: TemplateGalleryPr
     pendingRef.current = template
     const input = inputRef.current
     if (!input) return
-    // 文件选择框在 click 时读取属性：Color Walk 单张，胶片可多选
+    // 文件选择框在 click 时读取属性：ColorWalk 单张，胶片可多选
     input.accept = 'image/*'
     input.multiple = !template.poster
     input.click()
@@ -125,7 +125,7 @@ export function TemplateGallery({ onStart, onStartColorWalk }: TemplateGalleryPr
 
   const start = (template: FilmTemplate, files: File[]) => {
     if (!files.length) return
-    // Color Walk 只取第一张照片；胶片模板仍支持批量
+    // ColorWalk 只取第一张照片；胶片模板仍支持批量
     if (template.poster) onStartColorWalk(files[0])
     else onStart(template.id, files)
   }

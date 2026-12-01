@@ -11,7 +11,7 @@ interface CropBoxProps {
   aspect?: number
   crop: NormRect
   onChange: (crop: NormRect) => void
-  /** 自由裁剪：四边/四角独立缩放，不锁定比例（Color Walk） */
+  /** 自由裁剪：四边/四角独立缩放，不锁定比例（ColorWalk） */
   free?: boolean
 }
 
@@ -170,7 +170,7 @@ export function CropBox({ image, imgW, imgH, aspect, crop, onChange, free = fals
   }
 
   const reset = useCallback(() => {
-    // 自由裁剪复位到整张照片（Color Walk 默认展示完整画面）；锁定比例时复位到模板裁剪框
+    // 自由裁剪复位到整张照片（ColorWalk 默认展示完整画面）；锁定比例时复位到模板裁剪框
     onChange(free ? { x: 0, y: 0, w: 1, h: 1 } : defaultCrop(imgW, imgH, aspect ?? 1))
   }, [imgW, imgH, aspect, onChange, free])
 

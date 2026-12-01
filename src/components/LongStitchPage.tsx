@@ -11,10 +11,11 @@ import { getPreviewImage } from '../lib/image'
 import { DEFAULT_JPEG_QUALITY, MIN_JPEG_QUALITY } from '../lib/render'
 import type { SaveTarget } from '../lib/save'
 import { useLongStitchStore } from '../store/collage'
+import { CollageFullscreen } from './CollageFullscreen'
 import { CollageStage } from './CollageStage'
 import { SortableThumbStrip } from './SortableThumbStrip'
 
-type MobileStitchTab = 'preset' | 'border' | 'order' | 'export'
+type MobileStitchTab = 'preset' | 'border' | 'export'
 
 function saveTargetMessage(target: SaveTarget, name: string): string {
   if (target === 'gallery') return `已保存到相册：${name}`
@@ -101,20 +102,17 @@ export function LongStitchPage() {
   const storeNotice = useLongStitchStore((s) => s.notice)
 
   const addFiles = useLongStitchStore((s) => s.addFiles)
-  const replaceCellFile = useLongStitchStore((s) => s.replaceCellFile)
   const removeItem = useLongStitchStore((s) => s.removeItem)
-  const clearAll = useLongStitchStore((s) => s.clearAll)
   const selectItem = useLongStitchStore((s) => s.selectItem)
-  const toggleSwapMode = useLongStitchStore((s) => s.toggleSwapMode)
   const swapItems = useLongStitchStore((s) => s.swapItems)
   const reorderItems = useLongStitchStore((s) => s.reorderItems)
-  const moveItem = useLongStitchStore((s) => s.moveItem)
   const setSettings = useLongStitchStore((s) => s.setSettings)
   const setItemTransform = useLongStitchStore((s) => s.setItemTransform)
   const resetItemTransform = useLongStitchStore((s) => s.resetItemTransform)
   const resetSettings = useLongStitchStore((s) => s.resetSettings)
 
   const [mobileTab, setMobileTab] = useState<MobileStitchTab>('preset')
+  const [fullscreen, setFullscreen] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [format, setFormat] = useState<'jpeg' | 'png'>('jpeg')
   const [quality, setQuality] = useState(DEFAULT_JPEG_QUALITY)
@@ -123,16 +121,6 @@ export function LongStitchPage() {
   const [exportError, setExportError] = useState('')
 
   const addInputRef = useRef<HTMLInputElement>(null)
-  const replaceInputRef = useRef<HTMLInputElement>(null)
-
-  const selectedItem = useMemo(
-    () => items.find((i) => i.id === selectedId) ?? null,
-    [items, selectedId],
-  )
-  const selectedIdx = useMemo(
-    () => items.findIndex((i) => i.id === selectedId),
-    [items, selectedId],
-  )
 
   const outLayout = useMemo(
     () =>
@@ -196,18 +184,7 @@ export function LongStitchPage() {
           e.target.value = ''
         }}
       />
-      <input
-        ref={replaceInputRef}
-        type="file"
-        accept="image/*,.heic,.heif"
-        hidden
-        onChange={(e) => {
-          const f = e.target.files?.[0]
-          if (f && selectedId) void replaceCellFile(selectedId, f)
-          e.target.value = ''
-        }}
-      />
-
+      
       {items.length === 0 ? (
         <div
           className={`dropzone${dragOver ? ' dropzone--over' : ''}`}
@@ -239,7 +216,23 @@ export function LongStitchPage() {
           {storeNotice && <span className="export-bar__notice">{storeNotice}</span>}
         </div>
       ) : (
-        <div className="editor cw-editor collage-editor">
+        <>
+          {/* 照片顺序列表：位于主 Tab 之下、预览区之上；预览区仍保持自己的吸顶定位 */}
+          <section className="panel collage-strip-panel">
+            <div className="collage-strip-label">
+              拼图照片顺序列表
+            </div>
+            <SortableThumbStrip
+              items={items}
+              selectedId={selectedId}
+              onSelect={selectItem}
+              onReorder={reorderItems}
+              onRemove={removeItem}
+              onAddClick={() => addInputRef.current?.click()}
+            />
+          </section>
+
+          <div className="editor cw-editor collage-editor">
           {/* 左侧（移动端顶部吸顶）：实时竖屏/长卷预览舞台 */}
           <section
             className={`panel collage-preview-panel${dragOver ? ' is-drop-over' : ''}`}
@@ -262,123 +255,46 @@ export function LongStitchPage() {
                 <button
                   type="button"
                   className="btn btn--tiny"
-                  onClick={() => addInputRef.current?.click()}
-                  disabled={loading || exporting}
+                  onClick={() => setFullscreen(true)}
+                  aria-label="全屏编辑长拼图"
                 >
-                  + 加图
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--tiny"
-                  onClick={() => {
-                    if (window.confirm(`确定清空全部 ${items.length} 张照片吗？`)) clearAll()
-                  }}
-                  disabled={exporting}
-                >
-                  清空
+                  全屏编辑
                 </button>
               </div>
             </div>
 
-            <CollageStage
-              items={items}
-              selectedId={selectedId}
-              swapSourceId={swapSourceId}
-              renderPreviewCanvas={renderPreviewCanvas}
-              onSelect={selectItem}
-              onSwap={swapItems}
-              onTransformChange={setItemTransform}
-              onResetTransform={resetItemTransform}
-            />
-
-            <p className="panel__hint">
-              拖左上角「⠿ 序号」可上下换位 · 选中后单指拖移构图 · 双指/滚轮缩放
-            </p>
-
-            <div className={`collage-order-block${mobileTab === 'order' ? ' is-mobile-open' : ''}`}>
-              {selectedItem && (
-                <div className="collage-cell-toolbar">
-                  <div className="collage-cell-toolbar__head">
-                    <span className="collage-cell-toolbar__title">
-                      第 {selectedIdx + 1} 张：{selectedItem.name}
-                    </span>
-                    <div className="collage-cell-toolbar__btns">
-                      <button
-                        type="button"
-                        className={`btn btn--tiny${swapSourceId === selectedItem.id ? ' is-active' : ''}`}
-                        onClick={() => toggleSwapMode(selectedItem.id)}
-                        disabled={items.length < 2}
-                      >
-                        {swapSourceId === selectedItem.id ? '请点目标图…' : '⇄ 点选互换'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--tiny"
-                        onClick={() => moveItem(selectedItem.id, -1)}
-                        disabled={selectedIdx <= 0}
-                      >
-                        {settings.direction === 'vertical' ? '↑ 上移' : '← 左移'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--tiny"
-                        onClick={() => moveItem(selectedItem.id, 1)}
-                        disabled={selectedIdx < 0 || selectedIdx >= items.length - 1}
-                      >
-                        {settings.direction === 'vertical' ? '↓ 下移' : '右移 →'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--tiny"
-                        onClick={() => replaceInputRef.current?.click()}
-                      >
-                        换图
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--tiny"
-                        onClick={() => resetItemTransform(selectedItem.id)}
-                      >
-                        复位
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--tiny"
-                        onClick={() => removeItem(selectedItem.id)}
-                      >
-                        移除
-                      </button>
-                    </div>
-                  </div>
-                  <label className="square-settings__row">
-                    <span className="square-settings__label">本图缩放</span>
-                    <input
-                      type="range"
-                      min={1}
-                      max={4}
-                      step={0.05}
-                      value={selectedItem.transform.zoom}
-                      onChange={(e) =>
-                        setItemTransform(selectedItem.id, { zoom: Number(e.target.value) })
-                      }
-                    />
-                    <span className="square-settings__value">
-                      {selectedItem.transform.zoom.toFixed(2)}×
-                    </span>
-                  </label>
-                </div>
-              )}
-
-              <div className="collage-strip-label">按住缩略图左右拖动即可调整拼接顺序：</div>
-              <SortableThumbStrip
+            {/* 全屏时只保留全屏舞台，避免两个画布同时重渲染 */}
+            {!fullscreen && (
+              <CollageStage
                 items={items}
                 selectedId={selectedId}
+                swapSourceId={swapSourceId}
+                renderPreviewCanvas={renderPreviewCanvas}
                 onSelect={selectItem}
-                onReorder={reorderItems}
-                onRemove={removeItem}
-                onAddClick={() => addInputRef.current?.click()}
+                onSwap={swapItems}
+                onTransformChange={setItemTransform}
+                onResetTransform={resetItemTransform}
               />
-            </div>
+            )}
+
+            <p className="panel__hint">
+              预览区直接拖动「⠿ 序号」或格内长按即可上下换位 · 选中后单指拖移构图 · 双指/滚轮缩放
+            </p>
+
+            {fullscreen && (
+              <CollageFullscreen
+                items={items}
+                selectedId={selectedId}
+                swapSourceId={swapSourceId}
+                renderPreviewCanvas={renderPreviewCanvas}
+                onSelect={selectItem}
+                onSwap={swapItems}
+                onTransformChange={setItemTransform}
+                onResetTransform={resetItemTransform}
+                onClose={() => setFullscreen(false)}
+              />
+            )}
+
             {storeNotice && <p className="cw-export-notice">{storeNotice}</p>}
           </section>
 
@@ -401,15 +317,6 @@ export function LongStitchPage() {
               onClick={() => setMobileTab('border')}
             >
               留白与底色
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mobileTab === 'order'}
-              className={`mobile-tool-tabs__btn${mobileTab === 'order' ? ' is-active' : ''}`}
-              onClick={() => setMobileTab('order')}
-            >
-              拖拽调序
             </button>
             <button
               type="button"
@@ -629,7 +536,8 @@ export function LongStitchPage() {
               {exportError && <p className="entry__error">{exportError}</p>}
             </section>
           </div>
-        </div>
+          </div>
+        </>
       )}
     </div>
   )

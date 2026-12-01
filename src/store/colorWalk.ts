@@ -19,7 +19,7 @@ import type { ColorWalkMedia } from '../lib/colorWalkMedia'
 
 const clamp = (v: number, min: number, max: number): number => Math.min(max, Math.max(min, v))
 
-/** Color Walk 默认排版：标题/今天/隐藏设备/对半分割/40px/兜底配色 */
+/** ColorWalk 默认排版：标题/今天/隐藏设备/对半分割/40px/兜底配色 */
 export function defaultColorWalkSettings(): ColorWalkSettings {
   return {
     title: COLOR_WALK_DEFAULT_TITLE,
