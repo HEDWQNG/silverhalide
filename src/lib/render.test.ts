@@ -1,15 +1,26 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { FILM_135, FILM_135_NORMAL, SQUARE_LINE, SQUARE_PLAIN, XPAN_NORMAL } from '../templates/presets'
-import { orientTemplate, withSquareSettings } from '../templates/geometry'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CameraSettings } from '../templates/types'
+import { CAMERA_STYLE_DEFAULTS, DEFAULT_CAMERA_ID } from '../templates/cameras'
+import { CAMERA_FRAME, FILM_135, FILM_135_NORMAL, SQUARE_LINE, SQUARE_PLAIN, XPAN_NORMAL } from '../templates/presets'
+import { orientTemplate, withCameraSettings, withSquareSettings } from '../templates/geometry'
+import { drawCameraFrame, loadCameraImage } from './cameraFrame'
 import {
   canvasToBlob,
   clampJpegQuality,
   DEFAULT_JPEG_QUALITY,
   IMAGE_CORNER_MM,
+  loadRenderAssets,
   MIN_JPEG_QUALITY,
   renderFramed,
   renderPreview,
 } from './render'
+
+// 相机相框的素材加载与绘制整体隔离：render 层只断言分支与透传，素材加载不依赖真实 Image
+vi.mock('./cameraFrame', () => ({
+  drawCameraFrame: vi.fn(),
+  loadCameraImage: vi.fn(),
+  preloadCameraImages: vi.fn(),
+}))
 
 /** 绘制调用记录：fillStyle 快照用于断言片基色 */
 interface Call {
@@ -371,6 +382,89 @@ describe('renderPreview 方形分支（长边封顶 1:1，不放大）', () => {
     const out = renderPreview(src, { x: 0, y: 0, width: 360, height: 240 }, SQUARE_LINE, 1200)
     expect(out.width).toBe(382)
     expect(out.height).toBe(382)
+  })
+})
+
+describe('renderFramed 相机相框分支（透传给 drawCameraFrame，不落其他分支）', () => {
+  /** ex5 左半 4160×5547 当作竖图源；素材用空对象占位，只验证引用透传 */
+  const crop = { x: 0, y: 0, width: 4160, height: 5547 }
+  const cam = {} as CanvasImageSource
+  const settings: CameraSettings = {
+    cameraId: DEFAULT_CAMERA_ID,
+    ...CAMERA_STYLE_DEFAULTS,
+    name: 'DEMO CAM-X1',
+    focal: '56 mm',
+    aperture: 'f/2.2',
+    shutter: '1/900 s',
+    iso: 'ISO 320',
+  }
+  const portrait = withCameraSettings(orientTemplate(CAMERA_FRAME, 'portrait'), settings)
+  const landscape = withCameraSettings(CAMERA_FRAME, settings)
+
+  beforeEach(() => {
+    vi.mocked(drawCameraFrame).mockReset()
+    vi.mocked(loadCameraImage).mockReset()
+  })
+
+  it('竖图保留原图区块：输出沿分栏轴翻倍（4160×5547 → 8320×5547），主画布自己不做任何绘制', () => {
+    const canvases = stubDocument()
+    const out = renderFramed(src, crop, portrait, { scale: 1, cameraImage: cam })
+    expect(out.width).toBe(8320)
+    expect(out.height).toBe(5547)
+    expect(canvases).toHaveLength(1) // 不建齿孔 sprite 等离屏画布
+    expect(vi.mocked(drawCameraFrame)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(drawCameraFrame)).toHaveBeenCalledWith(canvases[0].ctx, 8320, 5547, src, crop, portrait, cam)
+    expect(canvases[0].ctx.calls.some((c) => c.op === 'drawImage' || c.op === 'fillRect')).toBe(false)
+  })
+
+  it('关闭原图区块：只输出相机区块（裁剪区原尺寸）', () => {
+    stubDocument()
+    const t = withCameraSettings(portrait, { ...settings, showOriginal: false })
+    const out = renderFramed(src, crop, t, { scale: 1, cameraImage: cam })
+    expect(out.width).toBe(4160)
+    expect(out.height).toBe(5547)
+    expect(vi.mocked(drawCameraFrame)).toHaveBeenCalledWith(expect.anything(), 4160, 5547, src, crop, t, cam)
+  })
+
+  it('横图上下分栏：输出沿高度翻倍（6000×4000 → 6000×8000）', () => {
+    stubDocument()
+    const wide = { x: 0, y: 0, width: 6000, height: 4000 }
+    const out = renderFramed(src, wide, landscape, { scale: 0.5, cameraImage: cam })
+    expect(out.width).toBe(3000)
+    expect(out.height).toBe(4000)
+    expect(vi.mocked(drawCameraFrame)).toHaveBeenCalledWith(expect.anything(), 3000, 4000, src, wide, landscape, cam)
+  })
+
+  it('素材缺失：抛中文错误，不调用 drawCameraFrame', () => {
+    stubDocument()
+    expect(() => renderFramed(src, crop, portrait, { scale: 1 })).toThrow('相机素材未加载，无法渲染相机相框')
+    expect(drawCameraFrame).not.toHaveBeenCalled()
+  })
+
+  it('renderPreview 透传 cameraImage，整框长边封顶 1200（竖图 → 1200×800）', () => {
+    stubDocument()
+    const out = renderPreview(src, crop, portrait, 1200, cam)
+    expect(out.width).toBe(1200)
+    expect(out.height).toBe(800)
+    expect(vi.mocked(drawCameraFrame)).toHaveBeenCalledWith(expect.anything(), 1200, 800, src, crop, portrait, cam)
+  })
+
+  it('loadRenderAssets：非相机模板返回 {}，不触发素材加载', async () => {
+    expect(await loadRenderAssets(FILM_135)).toEqual({})
+    expect(await loadRenderAssets(SQUARE_LINE)).toEqual({})
+    expect(loadCameraImage).not.toHaveBeenCalled()
+  })
+
+  it('loadRenderAssets：相机模板按机型 id 加载素材并原样返回', async () => {
+    const img = {} as HTMLImageElement
+    vi.mocked(loadCameraImage).mockResolvedValueOnce(img)
+    expect(await loadRenderAssets(portrait)).toEqual({ cameraImage: img })
+    expect(loadCameraImage).toHaveBeenCalledWith(DEFAULT_CAMERA_ID)
+  })
+
+  it('loadRenderAssets：素材加载失败的中文错误原样向上抛', async () => {
+    vi.mocked(loadCameraImage).mockRejectedValueOnce(new Error('相机素材加载失败：FUJIFILM X-E5'))
+    await expect(loadRenderAssets(landscape)).rejects.toThrow('相机素材加载失败')
   })
 })
 

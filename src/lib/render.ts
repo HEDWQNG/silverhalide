@@ -8,6 +8,7 @@ import {
   perfSoftParams,
   squareLayout,
 } from '../templates/geometry'
+import { drawCameraFrame, loadCameraImage } from './cameraFrame'
 
 /** 创建离屏画布（无 2D 上下文的环境返回 null） */
 function createCanvas(w: number, h: number): HTMLCanvasElement | null {
@@ -179,6 +180,8 @@ function drawPerforations(
 export interface RenderOptions {
   /** 输出缩放比例（0..1，相对裁剪区分辨率，不放大） */
   scale: number
+  /** 相机素材（相机相框模板必填；由 loadRenderAssets 预载后传入，缺失则渲染报错） */
+  cameraImage?: CanvasImageSource
 }
 
 /** 成像区四角圆角半径（mm）：胶片片门扫描观感，参考 ex2/ex3 四角小圆弧（各扫描约 0.15–1.4mm，取中值） */
@@ -204,10 +207,12 @@ function roundedRectPath(
 
 /**
  * 渲染带边框成品。
+ * 相机相框模板：原图区块 + 相机区块（动态模糊背景 → 压暗 → 屏幕嵌图 → 相机素材 → 两行文字），
+ *   见 drawCameraFrame；素材缺失直接抛错，不会落到其他分支。
  * 全齿孔模板：白底 → 铺满成像区（含齿孔区）→ 高斯柔边白色齿孔；
  * 黑边模板：黑色片基 → 居中标准比例成像（四角圆角）→ 黑带内外裁齿孔，无边字。
  * 方形模板：白底 → 黑线矩形（边框一）→ 成像 contain 居中，直角无圆角、无齿孔无边字。
- * crop 为源图像素坐标；输出尺寸由整框比例与 scale 决定（方形恒 1:1）。
+ * crop 为源图像素坐标；输出尺寸由整框比例与 scale 决定（方形恒 1:1，相机相框按分栏数翻倍）。
  */
 export function renderFramed(
   source: CanvasImageSource,
@@ -223,7 +228,10 @@ export function renderFramed(
   if (!ctx) throw new Error('无法创建 Canvas 2D 上下文')
 
   ctx.imageSmoothingQuality = 'high'
-  if (template.square) {
+  if (template.camera) {
+    if (!opts.cameraImage) throw new Error('相机素材未加载，无法渲染相机相框')
+    drawCameraFrame(ctx, w, h, source, crop, template, opts.cameraImage)
+  } else if (template.square) {
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, w, h)
     const { photo, line } = squareLayout(template, w, crop.width / crop.height)
@@ -258,14 +266,28 @@ export function renderFramed(
  * 预览渲染：整框长边封顶到 maxEdge（不放大）。内联/全屏预览与入口页示例共用。
  * 按整框长边（而非裁剪区长边）封顶：黑边画布长边 = 成像长边 × 整框/成像比，
  * 只除裁剪区长边会让画布突破上限；纵向模板同理，由 cappedScale 统一反解。
+ * cameraImage 为相机相框素材（经 loadRenderAssets 预载），其他模板忽略。
  */
 export function renderPreview(
   source: CanvasImageSource,
   crop: Rect,
   template: FilmTemplate,
   maxEdge: number,
+  cameraImage?: CanvasImageSource,
 ): HTMLCanvasElement {
-  return renderFramed(source, crop, template, { scale: cappedScale(template, crop.width, maxEdge, crop.height) })
+  return renderFramed(source, crop, template, {
+    scale: cappedScale(template, crop.width, maxEdge, crop.height),
+    cameraImage,
+  })
+}
+
+/**
+ * 预载渲染所需素材：相机相框模板返回 { cameraImage }（加载失败 reject 中文错误），
+ * 其他模板无素材返回 {}。渲染前 await 本函数，素材缓存按机型去重。
+ */
+export async function loadRenderAssets(template: FilmTemplate): Promise<Pick<RenderOptions, 'cameraImage'>> {
+  if (!template.camera) return {}
+  return { cameraImage: await loadCameraImage(template.camera.cameraId) }
 }
 
 /** JPG 默认编码质量：0.90 视觉近无损，同时明显小于 0.95（像素尺寸不变，只压缩数据量） */

@@ -9,9 +9,12 @@ import {
 } from '../templates/presets'
 import type { OrientationMode } from '../templates/types'
 import { cropRatio, orientTemplate, resolveOrientation } from '../templates/geometry'
+import { cameraStyle, effectiveCameraSettings, patchCameraSettings } from '../lib/cameraSettings'
 import { defaultCrop, type NormRect } from '../lib/crop'
+import { readPhotoExif, type PhotoExif } from '../lib/exif'
 import { decodeSize, isHeic, isImageFile, releasePreviewImage } from '../lib/image'
 import { uniformValue } from './uniform'
+import type { CameraSettings } from '../templates/types'
 
 /** 方形边框滑块每图覆盖值（占画布边长百分比） */
 export interface SquareSettings {
@@ -44,6 +47,10 @@ export interface ImageItem {
   squareSettings?: SquareSettings
   /** 齿孔边缘柔化度覆盖值；缺省 = PERF_SOFTNESS_DEFAULT（仅胶片齿孔模板有意义） */
   perfSettings?: PerfSettings
+  /** 导入时读出的 EXIF 拍摄信息；没有 EXIF 时各项为空串，读取被拒绝或不支持解码的图片缺省 */
+  exif?: PhotoExif
+  /** 相机相框设置覆盖值；缺省 = 由自身 EXIF 推导的默认值（仅相机相框模板有意义） */
+  cameraSettings?: CameraSettings
 }
 
 interface ExportProgress {
@@ -69,7 +76,9 @@ interface Store {
   setItemSquareSettings: (id: string, patch: Partial<SquareSettings>) => void
   /** 只修改单张图片的齿孔柔化度滑块（按上限钳制，不动其他图片） */
   setItemPerfSettings: (id: string, patch: Partial<PerfSettings>) => void
-  /** 应用至其他图片：把该图的边框与滑块值套用到其余图片（不改各图朝向/裁剪）；返回其他图片数 */
+  /** 只修改单张图片的相机相框设置（在有效设置上合并、按上限钳制模糊度，不动其他图片与裁剪） */
+  setItemCameraSettings: (id: string, patch: Partial<CameraSettings>) => void
+  /** 应用至其他图片：把该图的边框与滑块值套用到其余图片（不改各图朝向/裁剪）；相机相框同步样式，文字保留各图自身；返回其他图片数 */
   applyTemplateToOthers: (id: string) => number
   /** 只修改单张图片的方向（不动其他图片） */
   setItemOrientation: (id: string, mode: OrientationMode) => void
@@ -123,9 +132,11 @@ function withTemplate(item: ImageItem, templateId: string): ImageItem {
 }
 
 /**
- * 把源图边框 + 方形/齿孔滑块覆盖值套用到目标图：同模板也同步覆盖值（withTemplate 同值早退会漏）；
- * 仅源模板具备对应规格且有覆盖值时复制——跨类切换残留的覆盖值不得带给目标；
+ * 把源图边框 + 方形/齿孔滑块覆盖值 + 相机相框样式套用到目标图：同模板也同步（withAspect 同值早退会漏）；
+ * 方形/齿孔仅源模板具备对应规格且有覆盖值时复制——跨类切换残留的覆盖值不得带给目标；
  * 其余情况清空目标对应覆盖值（回落模板默认）。裁剪仍按目标图自身朝向/比例变化重置。
+ * 相机相框只同步样式（机型 / 保留原图区块 / 模糊 / 两行显隐），相机名与四项参数文本保留目标图自身
+ * （目标无覆盖值时由其自身 EXIF 推导）；源模板不是相机相框时同样清空目标的相机设置。
  */
 function withTemplateFrom(item: ImageItem, source: ImageItem): ImageItem {
   const next = { ...withAspect(item, source.templateId, item.orientation) }
@@ -140,8 +151,20 @@ function withTemplateFrom(item: ImageItem, source: ImageItem): ImageItem {
   } else {
     delete next.perfSettings
   }
+  if (tpl.camera) {
+    // 应用模式：各图保留自己的相机名（只有自动推导出的名字跟着机型走）
+    next.cameraSettings = patchCameraSettings(effectiveCameraSettings(item), cameraStyle(effectiveCameraSettings(source)), {
+      mode: 'apply',
+      hasDevice: !!item.exif?.device,
+    })
+  } else {
+    delete next.cameraSettings
+  }
   return next
 }
+
+/** 相机相框 patch 没有任何会生效的字段（空对象，或值全为 undefined——patchCameraSettings 忽略 undefined 字段） */
+const isNoopCameraPatch = (patch: Partial<CameraSettings>): boolean => Object.values(patch).every((v) => v === undefined)
 
 /** 滑块百分比钳制到 [0, max] */
 const clampPct = (v: number, max: number): number => Math.min(max, Math.max(0, v))
@@ -184,8 +207,9 @@ export const useStore = create<Store>((set, get) => ({
       }
       try {
         // 优先尝试系统原生解码（macOS WKWebView / Safari 与 iPhone PWA 原生支持直接解码 HEIC/HEIF）
-        const size = await decodeSize(file)
-        items.push({ ...base, ...size, status: 'ready' })
+        // EXIF 与解码并行读取；「不阻断导入」是本流程的契约，不依赖 readPhotoExif 自身的兜底，失败按没有 EXIF 处理
+        const [size, exif] = await Promise.all([decodeSize(file), readPhotoExif(file).catch(() => undefined)])
+        items.push({ ...base, ...size, exif, status: 'ready' })
       } catch {
         if (isHeic(file)) {
           items.push({ ...base, width: 0, height: 0, status: 'unsupported' })
@@ -273,7 +297,21 @@ export const useStore = create<Store>((set, get) => ({
     }))
   },
 
-  // 应用至其他图片：换边框并同步方形滑块值、不动各图朝向；已是该边框的图片保留裁剪，源图自身不变
+  // 单图相机相框设置：在有效设置（覆盖值 ?? 由自身 EXIF 推导）上合并一次修改，只改这一张
+  setItemCameraSettings: (id, patch) => {
+    // 空 patch 早退：不产生新的 items / 图片引用，避免预览空转
+    if (isNoopCameraPatch(patch)) return
+    set((s) => ({
+      items: s.items.map((i) => {
+        if (i.id !== id) return i
+        // 手动选机型时相机名同步为新机型显示名（见 patchCameraSettings）
+        const next = patchCameraSettings(effectiveCameraSettings(i), patch)
+        return { ...i, cameraSettings: next }
+      }),
+    }))
+  },
+
+  // 应用至其他图片：换边框并同步方形/齿孔滑块值与相机相框样式、不动各图朝向；已是该边框的图片保留裁剪，源图自身不变
   applyTemplateToOthers: (id) => {
     const { items } = get()
     const source = items.find((i) => i.id === id)

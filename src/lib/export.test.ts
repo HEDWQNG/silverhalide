@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { cropRatio, outputSize, ratioLabel } from '../templates/geometry'
+import { CAMERA_STYLE_DEFAULTS, DEFAULT_CAMERA_ID, getCameraModel } from '../templates/cameras'
+import type { CameraSettings } from '../templates/types'
 import type { ImageItem } from '../store/useStore'
+import type { PhotoExif } from './exif'
 import { effectiveCrop, itemTemplate, needsDirectoryPicker, outName, uniqueFileName, zipSuffix } from './export'
 
 /** 构造最小图片项（itemTemplate 只依赖尺寸/边框/方向） */
@@ -89,6 +92,90 @@ describe('方形模板逐图解析（覆盖值物化与命名/尺寸）', () => 
     const it = item(4000, 3000, 'auto', 'square-line')
     const crop = effectiveCrop(it)
     expect(outputSize(itemTemplate(it), crop.width, 1, crop.height)).toEqual({ w: 4242, h: 4242 })
+  })
+})
+
+/** NIKON Z f 拍的照片的 EXIF：设备名命中机型 nikon-zf */
+const ZF_EXIF: PhotoExif = {
+  date: '2026-12-01',
+  device: 'NIKON Z f',
+  focal: '35 mm',
+  aperture: 'f/1.8',
+  shutter: '1/250 s',
+  iso: 'ISO 320',
+}
+
+/** 完整的相机相框覆盖值（未指定字段取无 EXIF 时的默认文案），便于只写用例关心的字段 */
+function cameraOverride(patch: Partial<CameraSettings> = {}): CameraSettings {
+  return {
+    cameraId: DEFAULT_CAMERA_ID,
+    ...CAMERA_STYLE_DEFAULTS,
+    name: getCameraModel(DEFAULT_CAMERA_ID).name,
+    focal: '',
+    aperture: '',
+    shutter: '',
+    iso: '',
+    ...patch,
+  }
+}
+
+describe('相机相框逐图解析（有效设置物化与命名/尺寸）', () => {
+  it('无覆盖值时由自身 EXIF 推导：机型按设备名匹配，相机名取机型显示名，四项参数取 EXIF', () => {
+    const it = { ...item(4000, 3000, 'auto', 'camera-frame'), exif: ZF_EXIF }
+    expect(itemTemplate(it).camera).toEqual({
+      cameraId: 'nikon-zf',
+      showOriginal: true,
+      blurType: 'linear',
+      blur: 50,
+      showName: true,
+      showFocal: true,
+      showAperture: true,
+      showShutter: true,
+      showIso: true,
+      name: 'Nikon Z f',
+      focal: '35 mm',
+      aperture: 'f/1.8',
+      shutter: '1/250 s',
+      iso: 'ISO 320',
+    })
+  })
+
+  it('没有 EXIF 时取默认机型：相机名随机型显示名，参数留空', () => {
+    expect(itemTemplate(item(4000, 3000, 'auto', 'camera-frame')).camera).toEqual(cameraOverride())
+  })
+
+  it('覆盖值优先于 EXIF（含手改文案与留空项）', () => {
+    const override = cameraOverride({ cameraId: 'ricoh-gr3', name: '我的相机', focal: '28 mm', aperture: '', iso: 'ISO 400' })
+    const it = { ...item(4000, 3000, 'auto', 'camera-frame'), exif: ZF_EXIF, cameraSettings: override }
+    expect(itemTemplate(it).camera).toEqual(override)
+  })
+
+  it('非相机模板不受相机覆盖值影响', () => {
+    const film = { ...item(4000, 3000, 'auto', 'film-135'), cameraSettings: cameraOverride({ blur: 90 }) }
+    expect(itemTemplate(film).camera).toBeUndefined()
+    expect(ratioLabel(itemTemplate(film))).toBe('21:20')
+  })
+
+  it('导出尺寸：保留原图区块时沿分栏轴翻倍（横图上下、竖图左右），关闭后只输出相机区块', () => {
+    const landscape = item(4000, 3000, 'auto', 'camera-frame')
+    const portrait = item(3000, 4000, 'auto', 'camera-frame')
+    expect(outputSize(itemTemplate(landscape), 4000, 1, 3000)).toEqual({ w: 4000, h: 6000 })
+    expect(outputSize(itemTemplate(portrait), 3000, 1, 4000)).toEqual({ w: 6000, h: 4000 })
+    const noOriginal = { ...landscape, cameraSettings: cameraOverride({ showOriginal: false }) }
+    expect(outputSize(itemTemplate(noOriginal), 4000, 1, 3000)).toEqual({ w: 4000, h: 3000 })
+  })
+
+  it('outName：-p 跟随成图方向——保留原图区块时上下分栏的成图是竖向，关闭后随照片区块', () => {
+    const landscape = item(4000, 3000, 'auto', 'camera-frame')
+    const portrait = item(3000, 4000, 'auto', 'camera-frame')
+    // 横图上下堆叠 → 成图 4000×6000（竖向）；竖图左右并排 → 成图 6000×4000（横向）
+    expect(outName(landscape, itemTemplate(landscape), 'jpeg')).toBe('test_camera-frame-p.jpg')
+    expect(outName(portrait, itemTemplate(portrait), 'png')).toBe('test_camera-frame.png')
+    // 关闭原图区块：只输出相机区块，方向与照片区块一致
+    const onlyLandscape = { ...landscape, cameraSettings: cameraOverride({ showOriginal: false }) }
+    const onlyPortrait = { ...portrait, cameraSettings: cameraOverride({ showOriginal: false }) }
+    expect(outName(onlyLandscape, itemTemplate(onlyLandscape), 'jpeg')).toBe('test_camera-frame.jpg')
+    expect(outName(onlyPortrait, itemTemplate(onlyPortrait), 'png')).toBe('test_camera-frame-p.png')
   })
 })
 

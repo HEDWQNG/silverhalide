@@ -64,12 +64,76 @@ export interface PosterSpec {
   h: number
 }
 
+/** 比例矩形（x/y/w/h 均占所在边长的比例，0..1） */
+export interface RatioRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/**
+ * 相机机型的屏幕与素材的关系：
+ * - hole：素材里的屏幕玻璃被抠成透明洞（alpha=0），照片绘于素材之下、经洞露出；
+ * - overlay：屏幕是不透明的液晶屏，照片绘于素材之上、盖住屏幕区。
+ */
+export type CameraScreenMode = 'hole' | 'overlay'
+
+/** 背景模糊类型：linear 为沿分栏方向的动态（线性）拖影，gaussian 为各向同性的高斯模糊 */
+export type CameraBlurType = 'linear' | 'gaussian'
+
+/**
+ * 相机机型：机身背面素材与屏幕区。
+ * 素材 URL 与加载在 lib/cameraFrame（模板层保持纯数据，不引入图片资源）。
+ */
+export interface CameraModel {
+  id: string
+  /** 显示名（照片没有 EXIF 设备名时的默认相机名） */
+  name: string
+  /** 素材像素尺寸 */
+  width: number
+  height: number
+  /** 屏幕区（占素材宽高的比例） */
+  screen: RatioRect
+  /** 屏幕与素材的关系；缺省 hole（透明洞） */
+  screenMode?: CameraScreenMode
+  /** EXIF 设备名匹配别名（小写字母数字；设备名归一化后以别名结尾即命中） */
+  aliases: string[]
+}
+
+/** 相机相框每图设置；缺省值由照片 EXIF 推导（见 lib/cameraSettings） */
+export interface CameraSettings {
+  /** 机型 id（templates/cameras） */
+  cameraId: string
+  /** 保留原图区块（关闭后只输出相机区块） */
+  showOriginal: boolean
+  /** 背景模糊类型 */
+  blurType: CameraBlurType
+  /** 背景模糊强度 0..100 */
+  blur: number
+  /** 显示相机名行 */
+  showName: boolean
+  /** 相机名文案（默认照片 EXIF 设备名） */
+  name: string
+  /** 焦段 / 光圈 / 快门 / ISO 四项独立显隐；文案留空时该项同样不显示 */
+  showFocal: boolean
+  showAperture: boolean
+  showShutter: boolean
+  showIso: boolean
+  /** 焦段 / 光圈 / 快门 / ISO 文案（默认照片 EXIF） */
+  focal: string
+  aperture: string
+  shutter: string
+  iso: string
+}
+
 /**
  * 边框模板。
  * 全齿孔模板：成像覆盖整个 frame（含齿孔区），无黑边；
  * 黑边模板：imageArea 定义中央标准比例成像区，其余为 baseFill 片基，
  * 齿孔仅落黑带内（edgeCut 外裁样式），无边字。
  * 方形模板：square 定义白框/黑线百分比，无齿孔（perf 缺省），frame 恒 1:1。
+ * 相机相框：camera 定义每图设置，输出比例随裁剪区与「保留原图区块」动态变化（frame 仅为占位）。
  * 海报模板（ColorWalk）：poster 定义画布尺寸，由独立编辑页渲染，不参与胶片批量流程。
  */
 export interface FilmTemplate {
@@ -77,7 +141,7 @@ export interface FilmTemplate {
   name: string
   /** 紧凑控件显示名（如 135 全孔 / XPan 黑边） */
   shortName: string
-  /** 整框尺寸（mm，含帧间间隙与黑带），决定导出画布比例；方形模板为 1:1 占位 */
+  /** 整框尺寸（mm，含帧间间隙与黑带），决定导出画布比例；方形模板为 1:1 占位，相机相框为 3:2 占位 */
   frame: { w: number; h: number }
   /** 齿孔规格；方形模板无齿孔，缺省 */
   perf?: PerfSpec
@@ -91,6 +155,8 @@ export interface FilmTemplate {
   baseFill?: string
   /** 方形白框规格；存在时走方形渲染分支（白底 → 黑线 → 成像） */
   square?: SquareSpec
+  /** 相机相框设置；存在时走相机相框分支（原图区块 + 动态模糊背景上嵌相机与拍摄信息） */
+  camera?: CameraSettings
   /** ColorWalk 海报画布规格；存在时由独立编辑页渲染，不进入胶片批量流程 */
   poster?: PosterSpec
 }

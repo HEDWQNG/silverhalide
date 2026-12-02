@@ -1,4 +1,5 @@
 import type { FilmTemplate } from './types'
+import { CAMERA_STYLE_DEFAULTS, DEFAULT_CAMERA_ID } from './cameras'
 
 /**
  * KS-1866 标准齿孔（135 规格胶片通用）。
@@ -121,10 +122,43 @@ export const COLOR_WALK: FilmTemplate = {
   poster: { w: 1000, h: 1400 },
 }
 
-/** 胶片模板：编辑页「本图边框」下拉只列这些（ColorWalk 有独立编辑页，不混入） */
-export const TEMPLATES: FilmTemplate[] = [FILM_135, XPAN, FILM_135_NORMAL, XPAN_NORMAL, SQUARE_LINE, SQUARE_PLAIN]
+/**
+ * 相机相框：成图 = 原图区块 + 相机区块（竖图左右分栏、横图上下分栏，原图区块可关闭）。
+ * 相机区块背景是加了动态模糊的原图，中央嵌一台相机（屏幕里显示原图），
+ * 下方为相机名与拍摄参数（默认读 EXIF，可显隐、可编辑）。
+ * 输出比例随裁剪区与「保留原图区块」动态变化，frame 的 3:2 仅为入口卡片占位；
+ * camera 里与照片无关的字段是样式默认值，文案默认值由各图 EXIF 推导（lib/cameraSettings）。
+ */
+export const CAMERA_FRAME: FilmTemplate = {
+  id: 'camera-frame',
+  name: '相机相框',
+  shortName: '相机相框',
+  frame: { w: 3, h: 2 },
+  holeFill: '#ffffff',
+  orientation: 'landscape',
+  camera: {
+    cameraId: DEFAULT_CAMERA_ID,
+    ...CAMERA_STYLE_DEFAULTS,
+    name: '',
+    focal: '',
+    aperture: '',
+    shutter: '',
+    iso: '',
+  },
+}
 
-/** 入口画廊展示的全部模板（胶片 + ColorWalk 海报） */
+/** 胶片类模板：编辑页「本图边框」下拉只列这些（ColorWalk 有独立编辑页，不混入） */
+export const TEMPLATES: FilmTemplate[] = [
+  FILM_135,
+  XPAN,
+  FILM_135_NORMAL,
+  XPAN_NORMAL,
+  SQUARE_LINE,
+  SQUARE_PLAIN,
+  CAMERA_FRAME,
+]
+
+/** 入口画廊展示的全部模板（胶片类 + ColorWalk 海报） */
 export const GALLERY_TEMPLATES: FilmTemplate[] = [...TEMPLATES, COLOR_WALK]
 
 export function getTemplate(id: string): FilmTemplate {

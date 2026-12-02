@@ -1,9 +1,16 @@
 import JSZip from 'jszip'
 import type { FilmTemplate, Rect } from '../templates/types'
-import { orientTemplate, resolveOrientation, withPerfSettings, withSquareSettings } from '../templates/geometry'
+import {
+  orientTemplate,
+  resolveOrientation,
+  withCameraSettings,
+  withPerfSettings,
+  withSquareSettings,
+} from '../templates/geometry'
 import { getTemplate } from '../templates/presets'
+import { effectiveCameraSettings } from './cameraSettings'
 import { normToPixels } from './crop'
-import { canvasToBlob, renderFramed } from './render'
+import { canvasToBlob, loadRenderAssets, renderFramed } from './render'
 import { saveOutput, tryShareBatchOnIosWeb, type SaveTarget } from './save'
 import { isIosWeb, isNativeApp } from './platform'
 import type { ImageItem } from '../store/useStore'
@@ -39,10 +46,22 @@ function extName(format: ExportFormat): string {
   return format === 'jpeg' ? 'jpg' : 'png'
 }
 
-/** 导出文件名：源文件名 + 模板 id；纵向追加 -p，区分同模板下的横/竖产物 */
+/**
+ * 成图是否竖向（用于导出文件名的 -p 后缀）：胶片 / 方形模板看模板朝向；
+ * 相机相框的朝向描述的是照片区块——左右分栏（portrait）的成图变宽、上下分栏（landscape）的成图变高，
+ * 关闭原图区块后成图方向才与照片区块一致。
+ */
+function outputIsPortrait(template: FilmTemplate): boolean {
+  if (!template.camera) return template.orientation === 'portrait'
+  return template.camera.showOriginal
+    ? template.orientation === 'landscape'
+    : template.orientation === 'portrait'
+}
+
+/** 导出文件名：源文件名 + 模板 id；成图为竖向时追加 -p，区分同模板下的横/竖产物 */
 export function outName(item: ImageItem, template: FilmTemplate, format: ExportFormat): string {
   const base = item.name.replace(/\.[^.]+$/, '')
-  const portrait = template.orientation === 'portrait' ? '-p' : ''
+  const portrait = outputIsPortrait(template) ? '-p' : ''
   return `${base}_${template.id}${portrait}.${extName(format)}`
 }
 
@@ -52,10 +71,16 @@ export function zipSuffix(items: ImageItem[]): string {
   return kinds.size === 1 ? [...kinds][0] : 'mixed'
 }
 
-/** 按 item 自身边框与方向解析最终片框（批量导出逐张解析，支持混合边框/横竖图）；方形/齿孔滑块覆盖值一并物化 */
+/**
+ * 按 item 自身边框与方向解析最终片框（批量导出逐张解析，支持混合边框/横竖图）；
+ * 方形/齿孔滑块与相机相框的覆盖值一并物化（相机相框无覆盖值时由该图 EXIF 推导默认文案）
+ */
 export function itemTemplate(item: ImageItem): FilmTemplate {
   const t = orientTemplate(getTemplate(item.templateId), resolveOrientation(item.orientation, item.width, item.height))
-  return withPerfSettings(withSquareSettings(t, item.squareSettings), item.perfSettings)
+  return withCameraSettings(
+    withPerfSettings(withSquareSettings(t, item.squareSettings), item.perfSettings),
+    effectiveCameraSettings(item),
+  )
 }
 
 /** 批量导出只处理已解码图片；没有可用图片快速失败 */
@@ -72,12 +97,14 @@ async function renderFull(
   scale: number,
 ): Promise<HTMLCanvasElement> {
   const crop = effectiveCrop(item)
+  // 相机相框素材先于大图解码加载：加载失败直接抛中文错误，不白费一次解码；其他模板无素材立即返回
+  const assets = await loadRenderAssets(template)
   if ('createImageBitmap' in window) {
     try {
       // 显式应用 EXIF 方向，与 decodeSize/预览 <img> 一致
       const bmp = await createImageBitmap(item.file, { imageOrientation: 'from-image' })
       try {
-        return renderFramed(bmp, crop, template, { scale })
+        return renderFramed(bmp, crop, template, { scale, cameraImage: assets.cameraImage })
       } finally {
         bmp.close()
       }
@@ -94,7 +121,7 @@ async function renderFull(
       el.onerror = () => reject(new Error('图片加载失败'))
       el.src = url
     })
-    return renderFramed(img, crop, template, { scale })
+    return renderFramed(img, crop, template, { scale, cameraImage: assets.cameraImage })
   } finally {
     URL.revokeObjectURL(url)
   }
