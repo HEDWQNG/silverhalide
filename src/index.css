@@ -1822,3 +1822,780 @@ body {
     grid-template-columns: 1fr;
   }
 }
+/* ── 观片台 ── */
+.lighttable {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.lighttable__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.lighttable__title {
+  font-size: 20px;
+  white-space: nowrap;
+}
+
+.lighttable__bar .mode-tabs {
+  flex: 0 1 auto;
+}
+
+.lighttable__tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-wrap: nowrap;
+}
+
+.lt-tools__group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lt-tools__sep {
+  width: 1px;
+  height: 22px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+.lt-tool {
+  padding: 6px 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.lt-tool.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1a1408;
+  font-weight: 600;
+}
+
+.lt-tool--icon {
+  min-width: 32px;
+  padding: 6px 8px;
+}
+
+.lt-tool--fit {
+  min-width: 66px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 观片镜倍率：三枚紧凑的 2× / 3× / 4× */
+.lt-tools__mags {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.lt-tool--mag {
+  min-width: 34px;
+  padding: 5px 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 全屏观看：隐藏顶栏与托盘，舞台占满视口；右下角只留退出按钮 */
+.lighttable.is-fullscreen .lighttable__bar,
+.lighttable.is-fullscreen .lt-tray {
+  display: none;
+}
+
+.lighttable__fs-tools {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 12px);
+  right: 12px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(250, 250, 248, 0.72);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.lighttable__fs-tools.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+}
+
+.lighttable__fs-tools .btn {
+  padding: 5px 10px;
+  border-color: transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: #2b2b2b;
+  font-size: 12px;
+}
+
+.lighttable__fs-tools .btn:hover,
+.lighttable__fs-tools .btn:focus-visible {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.lighttable__fs-tools .lt-tool.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1a1408;
+}
+
+.lt-tool--fit.is-zoomed {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.lighttable__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lighttable__stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #e9e9eb;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+
+.lighttable__canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.lighttable__ring {
+  position: absolute;
+  display: none;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 2px solid rgba(31, 163, 230, 0.6);
+  border-radius: 3px;
+}
+
+.lt-measure {
+  position: absolute;
+  display: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(20, 20, 20, 0.82);
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.lighttable__hint {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  max-width: calc(100% - 32px);
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(20, 20, 20, 0.78);
+  color: #fff;
+  font-size: 12.5px;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity 0.25s ease;
+}
+
+.lighttable__hint.is-visible {
+  opacity: 1;
+}
+
+.lighttable__fallback {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 32px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.lighttable__fallback-text {
+  margin: 0;
+  max-width: 420px;
+  font-size: 15px;
+}
+
+.lighttable__live,
+.lighttable__list {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.lighttable__list {
+  list-style: none;
+}
+
+/* 托盘 */
+.lt-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 10px 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.lt-tray__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lt-tray__error {
+  margin: 0;
+  font-size: 12px;
+  color: #e57373;
+}
+
+.lt-tray__empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.lt-tray__list {
+  display: flex;
+  gap: 10px;
+  min-height: 0;
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
+}
+
+.lt-tray__item {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.lt-tray__thumb {
+  position: relative;
+  display: block;
+  width: 104px;
+  height: 78px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #0c0c0c;
+  cursor: pointer;
+}
+
+.lt-tray__thumb:hover,
+.lt-tray__thumb:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.lt-tray__image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lt-tray__badge {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(20, 20, 20, 0.72);
+  color: #fff;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.lt-tray__remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(20, 20, 20, 0.72);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.lt-tray__item:hover .lt-tray__remove,
+.lt-tray__item:focus-within .lt-tray__remove,
+.lt-tray__remove:focus-visible {
+  opacity: 1;
+}
+
+.lt-tray__remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.lt-tray__hint,
+.lt-tray__privacy {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+@media (pointer: coarse) {
+  /* 给删除按钮的扩展热区留出空间，否则会被滚动视口裁掉 */
+  .lt-tray__list {
+    padding: 16px 16px 2px 2px;
+  }
+
+  .lt-tray__remove {
+    opacity: 1;
+  }
+
+  /* 触控目标 ≥ 40 px：伪元素扩大删除按钮热区，视觉尺寸与桌面保持一致 */
+  .lt-tray__remove::after {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
+
+  .lt-tool,
+  .lt-tray__add,
+  .lt-tray__spread,
+  .lt-tray__clear {
+    min-height: 40px;
+  }
+
+  .lt-tray__thumb {
+    width: 112px;
+    height: 84px;
+  }
+}
+
+@media (min-width: 1000px) and (min-aspect-ratio: 6/5) {
+  .lighttable__body {
+    flex-direction: row;
+  }
+
+  .lt-tray {
+    width: 232px;
+    border-top: none;
+    border-left: 1px solid var(--border);
+  }
+
+  .lt-tray__list {
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  .lt-tray__thumb {
+    width: 100%;
+    height: 96px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .lighttable__title {
+    display: none;
+  }
+
+  .lighttable__bar {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 760px) {
+  .lighttable__tools {
+    margin-left: 0;
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lighttable__hint,
+  .lt-tray__remove {
+    transition: none;
+  }
+}
+
+/* 画幅对话框（阶段 4b-2）：瓦片按真实比例绘制，内容区可滚动、「取消」固定在底部 */
+.lt-picker-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  overflow: hidden;
+  background: rgba(20, 20, 20, 0.42);
+}
+
+.lt-picker {
+  display: flex;
+  flex-direction: column;
+  width: min(1038px, 100%);
+  /* 视口高度减去顶栏与上下留白：短视口里对话框不溢出屏幕，内容区自己滚动、「取消」始终可达 */
+  height: min(820px, calc(100vh - 120px));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 18px;
+  background: rgba(31, 31, 31, 0.94);
+  box-shadow:
+    0 20px 60px -20px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  outline: none;
+  backdrop-filter: blur(18px);
+}
+
+/* 宽屏顶栏只有一行（64 px）：把省下的高度还给内容区，1440×900 下无需滚动 */
+@media (min-width: 1101px) {
+  .lt-picker {
+    height: min(820px, calc(100vh - 88px));
+  }
+}
+
+.lt-picker__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 22px 24px 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.lt-picker__title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.lt-picker__lead {
+  margin: -6px 0 0;
+  max-width: 48ch;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.lt-picker__group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.lt-picker__group-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.lt-picker__row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 10px;
+}
+
+.lt-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px 9px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font: inherit;
+  cursor: default;
+  transition:
+    background 0.18s,
+    border-color 0.18s,
+    box-shadow 0.25s,
+    transform 0.2s;
+}
+
+.lt-picker-scrim[data-mode='pick'] .lt-tile,
+.lt-picker-scrim[data-mode='change'] .lt-tile {
+  cursor: pointer;
+}
+
+.lt-tile:hover,
+.lt-tile:focus-visible,
+.lt-tile.is-hover {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.09);
+  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.8);
+  transform: translateY(-2px) scale(1.03);
+  outline: none;
+}
+
+.lt-tile:focus-visible {
+  box-shadow:
+    0 0 0 2px rgba(31, 163, 230, 0.7),
+    0 10px 24px -14px rgba(0, 0, 0, 0.8);
+}
+
+.lt-tile__gate {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.28);
+}
+
+.lt-tile__preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.lt-tile:hover .lt-tile__preview,
+.lt-tile:focus-visible .lt-tile__preview,
+.lt-tile.is-hover .lt-tile__preview {
+  opacity: 1;
+}
+
+.lt-tile__name {
+  display: inline-flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.lt-tile__dot {
+  width: 5px;
+  height: 5px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.lt-tile__size {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lt-picker__foot {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+  padding: 10px 24px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 0 0 18px 18px;
+  background: linear-gradient(to top, rgba(31, 31, 31, 0.98), rgba(31, 31, 31, 0.72));
+}
+
+.lt-picker__cancel {
+  min-width: 68px;
+}
+
+/* 右键菜单：底片 / 观片台 */
+.lt-menu {
+  position: fixed;
+  z-index: 900;
+  min-width: 216px;
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: rgba(31, 31, 31, 0.96);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 14px 36px -10px rgba(0, 0, 0, 0.6);
+  color: var(--text);
+  backdrop-filter: blur(20px);
+}
+
+.lt-menu__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lt-menu__item:hover,
+.lt-menu__item:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+  outline: none;
+}
+
+.lt-menu__sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--border);
+}
+
+.lt-menu__check {
+  width: 12px;
+  text-align: center;
+  color: var(--accent);
+}
+
+.lt-kbd {
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 触控长按菜单：更大的点击区域，隐藏快捷键 */
+.lt-menu--touch {
+  min-width: 232px;
+  border-radius: 16px;
+}
+
+.lt-menu--touch .lt-menu__item {
+  min-height: 40px;
+  padding: 10px 12px;
+  font-size: 15px;
+}
+
+.lt-menu--touch .lt-kbd {
+  display: none;
+}
+
+/* 托盘：拖出拖影与可落点高亮 */
+.lt-tray__thumb {
+  touch-action: none;
+}
+
+.lt-tray.is-target {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 2px rgba(232, 176, 75, 0.35);
+}
+
+.lt-tray__ghost {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 112px;
+  height: 84px;
+  padding: 4px;
+  border-radius: 6px;
+  background: #111;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.4),
+    0 18px 40px -12px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+  transform: translate(-50%, -50%) rotate(-2deg);
+  transition: opacity 0.15s;
+}
+
+.lt-tray__ghost.is-invalid {
+  opacity: 0.45;
+}
+
+.lt-tray__ghost-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+@media (max-width: 760px) {
+  .lt-picker__scroll {
+    padding: 16px 12px 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lt-tile,
+  .lt-tile__preview,
+  .lt-tray__ghost {
+    transition: none;
+  }
+
+  .lt-tile:hover,
+  .lt-tile:focus-visible,
+  .lt-tile.is-hover {
+    transform: none;
+  }
+}

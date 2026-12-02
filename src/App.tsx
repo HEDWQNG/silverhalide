@@ -5,15 +5,17 @@ import { ColorWalkPage } from './components/ColorWalkPage'
 import { EditorPage } from './components/EditorPage'
 import { EntryPage } from './components/EntryPage'
 import { IosInstallBanner } from './components/IosInstallBanner'
+import { LighttablePage } from './components/LighttablePage'
 import { LongStitchPage } from './components/LongStitchPage'
 import { ModeTabs, type WorkspaceTab } from './components/ModeTabs'
 import { prepareColorWalkMedia } from './lib/colorWalkMedia'
 import { isNativeApp } from './lib/platform'
+import { isLargeScreen, useLargeScreen } from './lib/useLargeScreen'
 import { useColorWalkStore } from './store/colorWalk'
 import { useStore } from './store/useStore'
 
 export default function App() {
-  const [view, setView] = useState<'entry' | 'editor' | 'colorwalk' | 'collage-hub' | 'collage' | 'stitch'>(
+  const [view, setView] = useState<'entry' | 'editor' | 'colorwalk' | 'collage-hub' | 'collage' | 'stitch' | 'lighttable'>(
     'entry',
   )
   // ColorWalk 导入失败时在入口页展示（不弹窗打断）
@@ -21,11 +23,27 @@ export default function App() {
   // 返回键监听只注册一次，用 ref 读取当前页面避免闭包快照
   const viewRef = useRef(view)
   viewRef.current = view
+  // 观片台自己消化的最上层浮层（关闭菜单 / 对话框），返回 true 时返回键不再切换页面
+  const lighttableBackRef = useRef<(() => boolean) | null>(null)
+  // 观片台入口门控：宽高都 ≥ 600 才显示第三个 Tab
+  const large = useLargeScreen()
 
   // 切换页面时回到顶部：入口页可能停在下方卡片，另一页应从顶部开始
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [view])
+
+  // 门控关闭时若停留在观片台则回入口页（照片与摆位都在 store / IndexedDB，不丢）。
+  // 进入全屏 / 旋转屏幕的过渡里视口会短暂变小，先等过渡结束再复核，避免把用户踢出观片台。
+  useEffect(() => {
+    if (large || viewRef.current !== 'lighttable') return
+    const timer = window.setTimeout(() => {
+      if (viewRef.current !== 'lighttable') return
+      if (document.fullscreenElement !== null) return
+      if (!isLargeScreen(window.innerWidth, window.innerHeight)) setView('entry')
+    }, 400)
+    return () => window.clearTimeout(timer)
+  }, [large])
 
   // 安卓返回键：编辑页/ColorWalk 回到入口页，入口页最小化（不直接退出）
   useEffect(() => {
@@ -35,6 +53,8 @@ export default function App() {
     void import('@capacitor/app')
       .then(({ App: CapApp }) =>
         CapApp.addListener('backButton', () => {
+          // 观片台先让页面关掉最上层浮层；返回 true 表示已消化，不切换页面
+          if (viewRef.current === 'lighttable' && lighttableBackRef.current?.()) return
           if (viewRef.current === 'entry') void CapApp.minimizeApp()
           else setView('entry')
         }),
@@ -88,12 +108,15 @@ export default function App() {
 
   const switchTab = (tab: WorkspaceTab) => {
     setEntryError('')
-    // 「拼图」Tab 先进入方式选择入口，再选宫格拼图 / 长拼图
-    setView(tab === 'collage' ? 'collage-hub' : 'entry')
+    // 「拼图」Tab 先进入方式选择入口，再选宫格拼图 / 长拼图；观片台直接进入
+    setView(tab === 'collage' ? 'collage-hub' : tab)
   }
 
   if (view === 'colorwalk') return <ColorWalkPage onBack={() => setView('entry')} />
   if (view === 'editor') return <EditorPage onBack={() => setView('entry')} />
+  if (view === 'lighttable') {
+    return <LighttablePage onSwitchTab={switchTab} backRef={lighttableBackRef} />
+  }
   if (view === 'collage-hub') {
     return (
       <div className="app">

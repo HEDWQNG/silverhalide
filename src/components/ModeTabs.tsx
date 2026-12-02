@@ -1,18 +1,22 @@
+import { useLargeScreen } from '../lib/useLargeScreen'
 import { useCollageStore, useLongStitchStore } from '../store/collage'
+import { useLighttableStore } from '../store/lighttable'
 import { useStore } from '../store/useStore'
 
-export type WorkspaceTab = 'entry' | 'collage'
+export type WorkspaceTab = 'entry' | 'collage' | 'lighttable'
 
 interface ModeTabsProps {
   active: WorkspaceTab
   onChange: (tab: WorkspaceTab) => void
 }
 
-/** 顶栏两大核心工作区 Tab：胶片边框与海报 / 拼图（宫格拼图 + 长拼图，进入后再选具体方式） */
+/** 顶栏工作区 Tab：胶片边框与海报 / 拼图 / 观片台（观片台仅在视口宽高都 ≥ 600 时出现） */
 export function ModeTabs({ active, onChange }: ModeTabsProps) {
   const filmCount = useStore((s) => s.items.length)
   const collageCount = useCollageStore((s) => s.items.length)
   const stitchCount = useLongStitchStore((s) => s.items.length)
+  const lighttableCount = useLighttableStore((s) => s.items.length)
+  const large = useLargeScreen()
   const collageTotal = collageCount + stitchCount
 
   return (
@@ -35,6 +39,17 @@ export function ModeTabs({ active, onChange }: ModeTabsProps) {
         <span>拼图</span>
         {collageTotal > 0 && <span className="mode-tabs__badge">{collageTotal}</span>}
       </button>
+      {large && (
+        <button
+          type="button"
+          className={`mode-tabs__btn${active === 'lighttable' ? ' is-active' : ''}`}
+          aria-current={active === 'lighttable' ? 'page' : undefined}
+          onClick={() => onChange('lighttable')}
+        >
+          <span>观片台</span>
+          {lighttableCount > 0 && <span className="mode-tabs__badge">{lighttableCount}</span>}
+        </button>
+      )}
     </nav>
   )
 }
