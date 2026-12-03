@@ -13,6 +13,7 @@ import {
   SHARE_TAGLINE_COLOR,
   SHARE_TITLE_COLOR,
   SHARE_TOP_MARGIN_MM,
+  SHARE_VIEW_LONG_SIDE,
   canCopyImages,
   canShareFile,
   composeShareCanvas,
@@ -24,6 +25,7 @@ import {
   shareImage,
   shareLayout,
   shareSupport,
+  viewShareScale,
 } from './share'
 
 // 浏览器动作的外部依赖：图片加载与保存走桩，便于覆盖失败 / 委托分支
@@ -126,6 +128,24 @@ describe('shareLayout 成图版式', () => {
     // 品牌条以下没有多余留白：底带 = 留白 14 + 间距 12 + 品牌条 30
     expect(SHARE_BOTTOM_BAND_MM).toBe(SHARE_TOP_MARGIN_MM + 12 + SHARE_BRAND_HEIGHT_MM)
     expect(SHARE_BRAND_OFFSET_MM).toBe(14 + 12)
+  })
+})
+
+describe('viewShareScale 画布区域导出比例', () => {
+  it('成图长边恰为 SHARE_VIEW_LONG_SIDE（世界长边 = CSS 长边 / 当前 px/mm）', () => {
+    const scale = viewShareScale(1440, 750, 4)
+    // 世界长边 360 mm → 2400 / 360 px/mm
+    expect(scale).toBeCloseTo(SHARE_VIEW_LONG_SIDE / 360, 6)
+    expect((1440 / 4) * scale).toBeCloseTo(SHARE_VIEW_LONG_SIDE, 6)
+    // 竖向视口按高度算
+    expect(viewShareScale(750, 1440, 3)).toBeCloseTo(SHARE_VIEW_LONG_SIDE / (1440 / 3), 6)
+  })
+
+  it('尺寸 / 比例无效时返回 0（调用方据此跳过渲染）', () => {
+    expect(viewShareScale(0, 0, 4)).toBe(0)
+    expect(viewShareScale(-1, 320, 4)).toBe(0)
+    expect(viewShareScale(1440, 750, 0)).toBe(0)
+    expect(viewShareScale(1440, 750, Number.NaN)).toBe(0)
   })
 })
 

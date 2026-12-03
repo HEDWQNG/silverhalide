@@ -1590,3 +1590,36 @@ describe('19 光标、中断与钩子', () => {
     expect(h3.hooks.last<[string | null]>('measureChanged')?.[0]).toBeNull()
   })
 })
+
+describe('20 画布区域导出', () => {
+  it('按当前视口换算世界矩形，并把输出比例原样交给渲染器', () => {
+    const h = setup()
+    const view = h.controller.getView()
+    const canvas = { tag: 'share' } as unknown as HTMLCanvasElement
+    h.renderer.shareCanvas = canvas
+    expect(h.controller.renderView(10)).toBe(canvas)
+    const call = h.renderer.last('renderWorldRect')
+    if (!call) throw new Error('没有 renderWorldRect 调用')
+    const [rect, pxPerMm] = call.args as [{ left: number; right: number; bottom: number; top: number }, number]
+    expect(pxPerMm).toBe(10)
+    expect(rect.left).toBeCloseTo(view.cx - view.width / 2 / view.pxPerMm, 6)
+    expect(rect.right).toBeCloseTo(view.cx + view.width / 2 / view.pxPerMm, 6)
+    // 世界坐标 y 向上：top 比 cy 大
+    expect(rect.bottom).toBeCloseTo(view.cy - view.height / 2 / view.pxPerMm, 6)
+    expect(rect.top).toBeCloseTo(view.cy + view.height / 2 / view.pxPerMm, 6)
+  })
+
+  it('视口未就绪 / 比例为 0 时不调用渲染器；渲染器返回 null 时原样返回', () => {
+    const h = createHarness()
+    expect(h.controller.renderView(10)).toBeNull()
+    expect(h.renderer.count('renderWorldRect')).toBe(0)
+
+    h.controller.resize(STAGE_WIDTH, STAGE_HEIGHT, STAGE_INSET)
+    expect(h.controller.renderView(0)).toBeNull()
+    expect(h.renderer.count('renderWorldRect')).toBe(0)
+
+    h.renderer.shareCanvas = null
+    expect(h.controller.renderView(10)).toBeNull()
+    expect(h.renderer.count('renderWorldRect')).toBe(1)
+  })
+})

@@ -153,6 +153,26 @@ export class LighttableController {
     return { ...this.view }
   }
 
+  /**
+   * 把当前视口（= lighttable__canvas 区域）对应的世界矩形离屏渲染成 2D canvas；分享图用。
+   * pxPerMm 为输出比例，由调用方按长边像素换算；视口无效或渲染器不可用时返回 null。
+   */
+  renderView(pxPerMm: number): HTMLCanvasElement | null {
+    const view = this.view
+    if (view.width <= 0 || view.height <= 0 || view.pxPerMm <= 0 || pxPerMm <= 0) return null
+    const halfWidth = view.width / 2 / view.pxPerMm
+    const halfHeight = view.height / 2 / view.pxPerMm
+    return this.deps.renderer.renderWorldRect(
+      {
+        left: view.cx - halfWidth,
+        right: view.cx + halfWidth,
+        bottom: view.cy - halfHeight,
+        top: view.cy + halfHeight,
+      },
+      pxPerMm,
+    )
+  }
+
   /** = pxPerMm / fit，范围 [1, 8] */
   getZoom(): number {
     return this.zoom
