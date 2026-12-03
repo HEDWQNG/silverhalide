@@ -10,6 +10,7 @@ import { LighttablePersistence } from '../lib/lighttable/persistence'
 import { createIdbPhotoStore } from '../lib/lighttable/storage'
 import { useLighttableStore } from '../store/lighttable'
 import { ModeTabs, type WorkspaceTab } from './ModeTabs'
+import { LighttableShareDialog } from './LighttableShareDialog'
 import { LighttableStage, lighttableListLabel } from './LighttableStage'
 import { LighttableToolbar } from './LighttableToolbar'
 import { LighttableTray } from './LighttableTray'
@@ -64,6 +65,8 @@ export function LighttablePage({ onSwitchTab, backRef }: LighttablePageProps) {
   const [zoomLabel, setZoomLabel] = useState('适合窗口')
   const [zoomed, setZoomed] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
+  /** 分享对话框：导出当前观片台画布区域 */
+  const [shareOpen, setShareOpen] = useState(false)
   /** 全屏右上工具：默认只有一枚悬浮球，悬停 / 点击展开，3 秒无操作自动收起 */
   const [fsExpanded, setFsExpanded] = useState(false)
   const fsCollapseTimerRef = useRef<number | null>(null)
@@ -99,6 +102,17 @@ export function LighttablePage({ onSwitchTab, backRef }: LighttablePageProps) {
   const toggleFullscreen = (): void => {
     if (fullscreen) exitFullscreen()
     else enterFullscreen()
+  }
+
+  /**
+   * 打开分享对话框：先关掉菜单 / 画幅对话框并把拿起的照片放回，再退出真实全屏
+   * （对话框 portal 到 body，不在全屏元素内，否则会看不见），最后取当前视口生成图片。
+   */
+  const openShare = (): void => {
+    overlayBackRef.current?.()
+    controllerRef.current?.putBackHeld()
+    if (fullscreen) exitFullscreen()
+    setShareOpen(true)
   }
 
   const clearFsCollapse = (): void => {
@@ -182,6 +196,11 @@ export function LighttablePage({ onSwitchTab, backRef }: LighttablePageProps) {
   useEffect(() => {
     if (!backRef) return
     backRef.current = () => {
+      // 分享对话框在最上层，先关它
+      if (shareOpen) {
+        setShareOpen(false)
+        return true
+      }
       // 全屏时返回键先退出全屏，不直接离开观片台
       if (fullscreen) {
         exitFullscreen()
@@ -281,6 +300,8 @@ export function LighttablePage({ onSwitchTab, backRef }: LighttablePageProps) {
             zoomed={zoomed}
             fullscreen={fullscreen}
             onToggleFullscreen={toggleFullscreen}
+            onOpenShare={openShare}
+            shareOpen={shareOpen}
           />
         )}
       </header>
@@ -352,6 +373,14 @@ export function LighttablePage({ onSwitchTab, backRef }: LighttablePageProps) {
               <button
                 type="button"
                 className="btn btn--small"
+                title="把观片台当前画面导出为图片"
+                onClick={openShare}
+              >
+                分享
+              </button>
+              <button
+                type="button"
+                className="btn btn--small"
                 title="退出全屏（Esc）"
                 onClick={exitFullscreen}
               >
@@ -380,6 +409,10 @@ export function LighttablePage({ onSwitchTab, backRef }: LighttablePageProps) {
             </button>
           )}
         </div>
+      )}
+
+      {shareOpen && !glError && (
+        <LighttableShareDialog controllerRef={controllerRef} onClose={() => setShareOpen(false)} />
       )}
 
       <div className="lighttable__live" role="status" aria-live="polite">

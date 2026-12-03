@@ -6,6 +6,8 @@ import { saveOutput, type SaveTarget } from '../save'
 
 /** 成图长边 */
 export const SHARE_LONG_SIDE = 2400
+/** 导出「画布区域」（当前视口）时的成图长边 */
+export const SHARE_VIEW_LONG_SIDE = 2400
 export const SHARE_JPEG_QUALITY = 0.92
 export const SHARE_FILE_NAME = 'silverhalide-light-table.jpg'
 // 留白从「发光面」边缘量起（与参考站一致；参考站实测成图 2400×2073 / 1568×2400）
@@ -77,6 +79,16 @@ export function shareLayout(light: { width: number; height: number }): ShareLayo
     brandTop: (light.height + SHARE_TOP_MARGIN_MM + SHARE_BRAND_OFFSET_MM) * scale,
     brandHeight: SHARE_BRAND_HEIGHT_MM * scale,
   }
+}
+
+/**
+ * 当前视口（lighttable__canvas 区域）→ 离屏渲染比例（px/mm）：成图长边 = SHARE_VIEW_LONG_SIDE px。
+ * viewWidth / viewHeight 是舞台的 CSS px，pxPerMm 是当前视图的缩放；视口世界长边 = 长边 CSS px / pxPerMm。
+ */
+export function viewShareScale(viewWidth: number, viewHeight: number, pxPerMm: number): number {
+  if (!(viewWidth > 0) || !(viewHeight > 0) || !(pxPerMm > 0)) return 0
+  const worldLong = Math.max(viewWidth, viewHeight) / pxPerMm
+  return SHARE_VIEW_LONG_SIDE / worldLong
 }
 
 /** 分享对话框的按钮可用性（纯函数，便于测试）：canShareFiles / canCopy 由页面用 canShareFile / canCopyImages 探测 */

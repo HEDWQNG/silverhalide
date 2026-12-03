@@ -134,8 +134,15 @@ export class FakeRenderer implements RendererApi {
     return false
   }
 
-  renderWorldRect(): HTMLCanvasElement | null {
-    return null
+  /** renderWorldRect 的返回值（默认 null = 渲染失败） */
+  shareCanvas: HTMLCanvasElement | null = null
+
+  renderWorldRect(
+    rect: { left: number; right: number; bottom: number; top: number },
+    pxPerMm: number,
+  ): HTMLCanvasElement | null {
+    this.record('renderWorldRect', [rect, pxPerMm])
+    return this.shareCanvas
   }
 
   onContextLost(cb: () => void): () => void {

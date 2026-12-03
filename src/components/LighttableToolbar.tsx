@@ -1,4 +1,4 @@
-/** 观片台工具条：移动方式（拖动 / 点击）、观片镜与倍率、台面灯光、缩放三段与全屏（分享对话框本期不实现） */
+/** 观片台工具条：移动方式（拖动 / 点击）、观片镜与倍率、台面灯光、缩放三段、全屏与分享 */
 
 import type { MutableRefObject } from 'react'
 import { LOUPE_MAGNIFICATIONS } from '../lib/lighttable/gl/layout'
@@ -15,6 +15,10 @@ interface LighttableToolbarProps {
   zoomed: boolean
   fullscreen: boolean
   onToggleFullscreen: () => void
+  /** 打开分享对话框（导出当前观片台画布区域） */
+  onOpenShare: () => void
+  /** 分享对话框是否已打开（aria-expanded） */
+  shareOpen: boolean
 }
 
 export function LighttableToolbar({
@@ -27,6 +31,8 @@ export function LighttableToolbar({
   zoomed,
   fullscreen,
   onToggleFullscreen,
+  onOpenShare,
+  shareOpen,
 }: LighttableToolbarProps) {
   return (
     <div className="lighttable__tools" role="toolbar" aria-label="观片台工具">
@@ -134,6 +140,17 @@ export function LighttableToolbar({
         onClick={onToggleFullscreen}
       >
         ⛶
+      </button>
+      <span className="lt-tools__sep" aria-hidden="true" />
+      <button
+        type="button"
+        className="btn btn--small lt-tool"
+        aria-haspopup="dialog"
+        aria-expanded={shareOpen}
+        title="把观片台当前画面导出为图片"
+        onClick={onOpenShare}
+      >
+        分享
       </button>
     </div>
   )
