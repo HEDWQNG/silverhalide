@@ -144,7 +144,7 @@ await evalJS(`new Promise((res, rej) => {
   }, 100)
 })`)
 
-// 入口页：等四张示例成品图加载并解码完成后再截整页（流式边框卡片）。
+// 入口页：等全部示例成品图（8 张卡片，相机相框暂未提供样图）加载并解码完成后再截整页（流式边框卡片）。
 // naturalWidth 只说明拿到了尺寸，像素未必已解码：据此截图会拍到空舞台
 const entrySamples = await evalJS(`(async () => {
   const imgs = [...document.querySelectorAll('.tpl-card__sample')]
@@ -419,7 +419,7 @@ const shot3 = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(resolve(OUT, 'fullscreen.png'), Buffer.from(shot3.result.data, 'base64'))
 console.log('✓ 全屏预览截图 fullscreen.png（画布 ' + `${fullscreen.w}x${fullscreen.h}` + '）')
 
-// 5b) UI：本图边框下拉框四选项 + 单图切换黑边模板互不覆盖 + 比例标签与裁剪锁定一致
+// 5b) UI：本图边框下拉框选项（仅边框名）+ 单图切换黑边模板互不覆盖 + 比例标签与裁剪锁定一致
 const ui = await evalJS(`(async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   const sel = () => document.querySelector('.panel__control--template select')
@@ -467,9 +467,9 @@ const uiFail = (msg) => {
   process.exit(1)
 }
 const uiRatio = (p) => (p.w && p.h ? p.w / p.h : 0)
-if (ui.optionLabels.length !== 6) uiFail(`本图边框下拉框应 6 个选项，实际 ${ui.optionLabels.length}`)
-// 选项仅显示边框名（用户要求删除比例后缀）；裁剪比例见面板标题断言
-const EXPECT_NAMES = ['135 全孔', 'XPan 全孔', '135 黑边', 'XPan 黑边', '大师边框1', '大师边框2']
+if (ui.optionLabels.length !== 7) uiFail(`本图边框下拉框应 7 个选项，实际 ${ui.optionLabels.length}`)
+// 选项仅显示边框名（用户要求删除比例后缀）；裁剪比例见面板标题断言。相机相框排在大师边框2 之后，与 TEMPLATES 顺序一致
+const EXPECT_NAMES = ['135 全孔', 'XPan 全孔', '135 黑边', 'XPan 黑边', '大师边框1', '大师边框2', '相机相框']
 if (ui.optionLabels.join('|') !== EXPECT_NAMES.join('|')) uiFail(`下拉选项应仅显示边框名：${ui.optionLabels.join(' / ')}`)
 if (Math.abs(uiRatio(ui.firstNormal) - 38 / 26) > 0.02) uiFail(`单图 135 黑边整框应 38:26，实际 ${ui.firstNormal.w}x${ui.firstNormal.h}`)
 if (Math.abs(ui.firstCrop - 3 / 2) > 0.02) uiFail(`单图 135 黑边裁剪应锁 3:2，实际 ${ui.firstCrop.toFixed(3)}`)
@@ -481,10 +481,52 @@ if (Math.abs(ui.secondCrop - 65 / 24) > 0.02) uiFail(`第二张 XPan 黑边裁�
 if (!ui.secondTitle.includes('65:24')) uiFail(`裁剪面板标题应含 65:24：${ui.secondTitle}`)
 if (Math.abs(uiRatio(ui.firstBack) - 38 / 26) > 0.02) uiFail(`切回第一张应保持 135 黑边 38:26，实际 ${ui.firstBack.w}x${ui.firstBack.h}`)
 if (!ui.badges[0].includes('135 黑边') || !ui.badges[1].includes('XPan 黑边')) uiFail(`两张边框不同时应各挂边框角标，实际 ${JSON.stringify(ui.badges)}`)
-console.log(`✓ UI：本图边框下拉框 6 选项仅边框名（${ui.optionLabels.join(' / ')}），单图黑边切换独立、裁剪锁定与面板标题 3:2 / 65:24 一致`)
+console.log(`✓ UI：本图边框下拉框 7 选项仅边框名（${ui.optionLabels.join(' / ')}），单图黑边切换独立、裁剪锁定与面板标题 3:2 / 65:24 一致`)
 const shotUi = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(resolve(OUT, 'ui-perimage-black.png'), Buffer.from(shotUi.result.data, 'base64'))
 console.log('✓ 单图黑边切换截图 ui-perimage-black.png')
+
+// 5c) 相机相框：第一张切到 camera-frame，设置区出现且预览按新尺寸渲染完成后截图（之后切回 135 黑边，不影响后续用例）
+const cameraFrame = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const sel = () => document.querySelector('.panel__control--template select')
+  const setTpl = (id) => { sel().value = id; sel().dispatchEvent(new Event('change', { bubbles: true })) }
+  const preview = () => { const p = document.querySelector('.preview-canvas'); return { w: p?.width ?? 0, h: p?.height ?? 0 } }
+  const before = preview()
+  setTpl('camera-frame')
+  // 同一张图换边框时画布不会先清空：等到尺寸与切换前不同（或超时）才算新成品上屏
+  const start = performance.now()
+  let size = preview()
+  while (performance.now() - start < 10000) {
+    await wait(200)
+    size = preview()
+    if (document.querySelector('.camera-settings') && size.w > 0 && (size.w !== before.w || size.h !== before.h)) break
+  }
+  await wait(600) // 等像素稳定
+  return {
+    present: !!document.querySelector('.camera-settings'),
+    value: sel().value,
+    size: preview(),
+    error: document.querySelector('.preview-error')?.textContent ?? '',
+    models: [...document.querySelectorAll('.camera-settings select[aria-label="相机机型"] option')].map((o) => o.textContent),
+  }
+})()`)
+if (!cameraFrame.present || cameraFrame.value !== 'camera-frame' || !cameraFrame.size.w || cameraFrame.error) {
+  console.error(`✗ 相机相框编辑页未正常渲染: ${JSON.stringify(cameraFrame)}`)
+  cleanup()
+  process.exit(1)
+}
+const shotCamera = await send('Page.captureScreenshot', { format: 'png' })
+writeFileSync(resolve(OUT, 'camera-frame-editor.png'), Buffer.from(shotCamera.result.data, 'base64'))
+console.log(
+  `✓ 相机相框编辑页截图 camera-frame-editor.png（预览 ${cameraFrame.size.w}x${cameraFrame.size.h}，机型 ${cameraFrame.models.join(' / ')}）`,
+)
+await evalJS(`(async () => {
+  const sel = document.querySelector('.panel__control--template select')
+  sel.value = 'film-135-normal'
+  sel.dispatchEvent(new Event('change', { bubbles: true }))
+  await new Promise((r) => setTimeout(r, 900))
+})()`)
 
 // 6) 移动端布局：关闭全屏后切到 390×844 视口
 const closed = await evalJS(`(async () => {

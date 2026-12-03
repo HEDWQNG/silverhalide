@@ -21,8 +21,8 @@ import sampleColorsMoments from '../assets/samples/sample-Colors,Moments.jpg'
 
 /**
  * 各边框的示例成品图（成品直接展示、不再过渲染管线），按模板 id 登记。
- * 六张胶片示例是长边 ≤1440 的网页用版本；ColorWalk 使用用户提供的 3000×4200 成品样图。
- * 新增模板时在这里补登记一张，未登记的模板卡片舞台为空（不合成）。
+ * 六张胶片/方形示例是长边 ≤1440 的网页用版本；ColorWalk 使用用户提供的 3000×4200 成品样图。
+ * 相机相框暂未提供示例成品图，卡片舞台留空（不合成）。新增模板时在这里补登记一张。
  */
 const SAMPLES: Record<string, string> = {
   [FILM_135.id]: sampleFilm135,
@@ -34,9 +34,13 @@ const SAMPLES: Record<string, string> = {
   [COLOR_WALK.id]: sampleColorsMoments,
 }
 
-/** 卡片简介：海报 = 自动取色 + 标题排版；全孔 = 成像铺满含齿孔区；黑边 = 黑色片基 + 外裁齿孔；方形 = 白框 ± 黑线 */
+/**
+ * 卡片简介：海报 = 自动取色 + 标题排版；相机相框 = 原图 + 相机 + 动态模糊背景 + EXIF 拍摄信息；
+ * 全孔 = 成像铺满含齿孔区；黑边 = 黑色片基 + 外裁齿孔；方形 = 白框 ± 黑线
+ */
 function describe(template: FilmTemplate): string {
   if (template.poster) return '照片 · 自动取色 · 标题排版'
+  if (template.camera) return '原图 + 相机 · 动态模糊背景'
   if (template.square) return template.square.line ? '方形白框 · 成像边缘黑线' : '方形白框 · 纯白无黑线'
   return template.imageArea ? '黑色片基 · 外裁齿孔' : '白色片基 · 全齿孔'
 }
@@ -90,8 +94,10 @@ function TemplateCard({ template, onPick, onDrop }: TemplateCardProps) {
       </div>
       <div className="tpl-card__info">
         <span className="tpl-card__name">{template.name}</span>
-        {/* ColorWalk 输出高度随裁剪比例与分割比例变化，不展示固定比例 */}
-        <span className="tpl-card__ratio">{template.poster ? '动态比例' : ratioLabel(template)}</span>
+        {/* ColorWalk 输出高度随裁剪比例与分割比例变化、相机相框随裁剪比例与「保留原图区块」变化，都不展示固定比例 */}
+        <span className="tpl-card__ratio">
+          {template.poster || template.camera ? '动态比例' : ratioLabel(template)}
+        </span>
       </div>
       <span className="tpl-card__desc">{describe(template)}</span>
       <span className="tpl-card__cta">{template.poster ? '选择照片 →' : '选择图片 →'}</span>

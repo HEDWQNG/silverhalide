@@ -26,6 +26,8 @@ type InertElement = HTMLElement & { inert?: boolean }
 /** 全屏预览：铺满视口的遮罩层，按视口分辨率重新渲染，Esc / 空格 / 点击空白 / 关闭按钮退出 */
 export function PreviewOverlay({ item, template, onClose }: PreviewOverlayProps) {
   const [maxEdge, setMaxEdge] = useState(fullscreenMaxEdge)
+  // 渲染失败原因（如相机素材加载失败）：全屏态画布被清空，必须把原因显示出来
+  const [renderError, setRenderError] = useState('')
   const overlayRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   // 记录按下时是否落在遮罩空白处：避免从画布拖到空白处松开时被误判为「点击空白」
@@ -130,8 +132,14 @@ export function PreviewOverlay({ item, template, onClose }: PreviewOverlayProps)
           template={template}
           maxEdge={maxEdge}
           className="preview-overlay__canvas"
+          onError={setRenderError}
         />
       </div>
+      {renderError && (
+        <p className="preview-overlay__error" role="alert">
+          {renderError}
+        </p>
+      )}
       <p id={HINT_ID} className="preview-overlay__hint">
         按 Esc / 空格 或点击空白处退出
       </p>

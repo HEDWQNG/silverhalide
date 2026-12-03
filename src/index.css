@@ -348,6 +348,90 @@ body {
   text-align: right;
 }
 
+/* 相机相框设置区（裁剪面板，仅相机相框模板）：观感同方形滑块区，行距一致 */
+.camera-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* 行内控件放不下时整体换行：窄屏下机型下拉 / 四个参数框不会被挤压裁字 */
+.camera-settings__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* 机型字段：下拉框填满剩余宽度；基准宽度保证放不下时先换行而不是压到看不清机型 */
+.camera-settings__field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.camera-settings__field .template-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.camera-settings__label {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+
+/* 显隐复选：整段文字可点，与 ColorWalk 的设备开关同一观感 */
+.camera-settings__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.camera-settings__check input[type='checkbox'] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* 四个拍摄参数：每项上方是各自的显隐开关、下方是文案输入；宽屏四列排一行，放不下时整组换行 */
+.camera-settings__params {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.camera-settings__param {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.camera-settings__params .cw-input {
+  padding: 6px 8px;
+}
+
+.camera-settings__hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.camera-settings__hint .btn--tiny {
+  vertical-align: middle;
+}
+
 .cropper-wrap {
   position: relative;
   height: 420px;
@@ -457,6 +541,13 @@ body {
   box-shadow: 0 4px 24px rgb(0 0 0 / 0.5);
 }
 
+/* 预览渲染失败提示（如相机素材加载失败）：画布下方红字小字 */
+.preview-error {
+  margin: 8px 0 0;
+  color: #e57373;
+  font-size: 12px;
+}
+
 /* 全屏预览遮罩 */
 .preview-overlay {
   position: fixed;
@@ -516,6 +607,66 @@ body {
   margin: 0;
   font-size: 12px;
   color: rgb(255 255 255 / 0.55);
+}
+
+/* 全屏预览渲染失败原因（显示在退出提示上方） */
+.preview-overlay__error {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #e57373;
+}
+
+/* 自定义确认框（带「以后不再提示」勾选项） */
+.confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(0 0 0 / 0.6);
+}
+
+.confirm-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(420px, 100%);
+  padding: 20px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.55);
+}
+
+.confirm-dialog__message {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.confirm-dialog__dont-ask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.confirm-dialog__dont-ask input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.confirm-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
 /* 缩略图队列 */
@@ -1038,8 +1189,13 @@ body {
 }
 
 @media (max-width: 860px) {
+  /* 窄屏堆叠：效果预览在配置（裁剪 / 机型 / 模糊 / 文字）之上；宽屏仍是左配置右预览两栏 */
   .editor {
     grid-template-columns: 1fr;
+  }
+
+  .panel--preview {
+    order: -1;
   }
 
   .cropper-wrap {
@@ -1096,6 +1252,22 @@ body {
   .cw-paint-target button,
   .btn--tiny {
     padding: 7px 10px;
+  }
+
+  /* 相机相框：四个参数框改两列两行（输入框字号已随 .cw-input 放大到 16px，单行四个会把「ISO 320」裁掉）；
+     复选框放大到 18px，与放大后的下拉框 / 输入框同高，触控热区与现有设置区一致 */
+  .camera-settings__params {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex-basis: 200px;
+  }
+
+  .camera-settings__check {
+    font-size: 13px;
+  }
+
+  .camera-settings__check input[type='checkbox'] {
+    width: 18px;
+    height: 18px;
   }
 }
 
@@ -1741,11 +1913,15 @@ body {
 }
 
 @media (max-width: 860px) {
-  /* 修复 iOS Safari 点击 <16px 输入框/下拉框自动放大视口的问题 */
-  .cw-input,
+  /* 输入框保持 16px：低于该值 iOS Safari 聚焦时会自动放大视口 */
+  .cw-input {
+    font-size: 16px;
+  }
+
+  /* 下拉框以紧凑为主：14px 比桌面 13px 略大便于触控，又不至于像 16px 那样撑大设置行 */
   .template-select,
   .export-bar__format select {
-    font-size: 16px;
+    font-size: 14px;
   }
 
   /* 拼图与长拼图移动端：顶部吸顶预览 + 紧凑分页控制栏，调参数时始终看得见实时画面 */

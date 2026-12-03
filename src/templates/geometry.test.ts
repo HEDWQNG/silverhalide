@@ -478,7 +478,7 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
   it('黑边模板注册进 TEMPLATES 且可按 id 取回', () => {
     expect(getTemplate('film-135-normal')).toBe(FILM_135_NORMAL)
     expect(getTemplate('xpan-normal')).toBe(XPAN_NORMAL)
-    expect(TEMPLATES).toHaveLength(6)
+    expect(TEMPLATES).toHaveLength(7)
     expect(FILM_135_NORMAL.baseFill).toBe('#000')
     expect(XPAN_NORMAL.baseFill).toBe('#000')
   })
@@ -488,12 +488,12 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
     expect(COLOR_WALK.poster).toEqual({ w: 1000, h: 1400 })
     expect(COLOR_WALK.perf).toBeUndefined()
     // 输出画幅动态变化；frame/poster 的 1400 仅作入口卡片占位，不参与成品比例
-    expect(GALLERY_TEMPLATES).toHaveLength(7)
+    expect(GALLERY_TEMPLATES).toHaveLength(8)
     expect(GALLERY_TEMPLATES).toContain(COLOR_WALK)
     expect(TEMPLATES).not.toContain(COLOR_WALK)
   })
 
-  it('四模板命名：格式×风格两轴、简洁无歧义（id 不变，导出文件名稳定）', () => {
+  it('胶片类模板命名：格式×风格两轴、简洁无歧义（id 不变，导出文件名稳定）', () => {
     expect(FILM_135.name).toBe('135 全孔')
     expect(FILM_135.shortName).toBe('135 全孔')
     expect(XPAN.name).toBe('XPan 全孔')
@@ -509,6 +509,7 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
       'xpan-normal',
       'square-line',
       'square-plain',
+      'camera-frame',
     ])
   })
 

@@ -5,9 +5,11 @@ import {
   cropRatioLabel,
   orientTemplate,
   resolveOrientation,
+  withCameraSettings,
   withPerfSettings,
   withSquareSettings,
 } from '../templates/geometry'
+import { cameraStyle, effectiveCameraSettings, type CameraStyle } from '../lib/cameraSettings'
 import { PREVIEW_MAX_EDGE } from '../lib/export'
 import {
   useSelectedItem,
@@ -15,6 +17,7 @@ import {
   type PerfSettings as PerfSettingsOverride,
   type SquareSettings as SquareSettingsOverride,
 } from '../store/useStore'
+import { CameraFrameSettings } from './CameraFrameSettings'
 import { CropBox } from './CropBox'
 import { FramedCanvas } from './FramedCanvas'
 import { OrientationToggle } from './OrientationPicker'
@@ -23,7 +26,10 @@ import { TemplatePicker } from './TemplatePicker'
 import { PreviewOverlay } from './PreviewOverlay'
 import { SquareSettings } from './SquareSettings'
 
-/** 按选中图自身边框与方向取有效模板，并物化方形/齿孔滑块覆盖值（useMemo 稳定引用，避免预览 effect 空转） */
+/**
+ * 按选中图自身边框与方向取有效模板，并物化方形/齿孔滑块与相机相框的覆盖值。
+ * 依赖只列用到的字段（都是 store 里引用稳定的值）：裁剪等无关字段变化不会产生新模板，避免预览 effect 空转。
+ */
 function useOrientedTemplate() {
   const item = useSelectedItem()
   // 未选中任何图片时的兜底模板（此时裁剪面板不渲染，仅保证 hook 入参合法）
@@ -34,14 +40,29 @@ function useOrientedTemplate() {
   const h = item?.height ?? 0
   const squareSettings = item?.squareSettings
   const perfSettings = item?.perfSettings
+  const cameraSettings = item?.cameraSettings
+  const exif = item?.exif
   return useMemo(
     () =>
-      withPerfSettings(
-        withSquareSettings(orientTemplate(getTemplate(templateId), resolveOrientation(mode, w, h)), squareSettings),
-        perfSettings,
+      withCameraSettings(
+        withPerfSettings(
+          withSquareSettings(orientTemplate(getTemplate(templateId), resolveOrientation(mode, w, h)), squareSettings),
+          perfSettings,
+        ),
+        // 非相机模板恒等返回；相机相框无覆盖值时由自身 EXIF 推导默认，只在依赖变化时重算
+        effectiveCameraSettings({ cameraSettings, exif }),
       ),
-    [templateId, mode, w, h, squareSettings, perfSettings],
+    [templateId, mode, w, h, squareSettings, perfSettings, cameraSettings, exif],
   )
+}
+
+/**
+ * 相机相框样式是否一致（机型 / 保留原图区块 / 模糊类型与强度 / 相机名与四项参数的显隐）：
+ * 逐字段比较 CameraStyle，新增样式字段时无需再改这里；任一方缺省（源图不是相机相框）视为未变。
+ */
+function sameCameraStyle(a?: CameraStyle, b?: CameraStyle): boolean {
+  if (!a || !b) return true
+  return (Object.keys(a) as Array<keyof CameraStyle>).every((key) => a[key] === b[key])
 }
 
 interface ApplyToOthersProps {
@@ -58,18 +79,25 @@ function ApplyToOthers({ itemId, templateId }: ApplyToOthersProps) {
   const otherCount = useStore((s) => Math.max(0, s.items.length - 1))
   const squareSettings = useStore((s) => s.items.find((i) => i.id === itemId)?.squareSettings)
   const perfSettings = useStore((s) => s.items.find((i) => i.id === itemId)?.perfSettings)
+  const cameraSettings = useStore((s) => s.items.find((i) => i.id === itemId)?.cameraSettings)
+  const exif = useStore((s) => s.items.find((i) => i.id === itemId)?.exif)
   const [applied, setApplied] = useState<{
     templateId: string
     count: number
     squareSettings?: SquareSettingsOverride
     perfSettings?: PerfSettingsOverride
+    /** 应用时的相机相框样式快照；源图不是相机相框时缺省 */
+    cameraStyle?: CameraStyle
   } | null>(null)
 
+  // 相机相框有效样式（覆盖值 ?? 由自身 EXIF 推导的默认），与「应用至其他图片」实际同步的字段一致
+  const style = cameraStyle(effectiveCameraSettings({ cameraSettings, exif }))
   // 回执只在当前图边框与滑块均未再变动时展示，避免误导
   const settingsUnchanged =
     applied?.squareSettings?.marginPct === squareSettings?.marginPct &&
     applied?.squareSettings?.linePct === squareSettings?.linePct &&
-    applied?.perfSettings?.softness === perfSettings?.softness
+    applied?.perfSettings?.softness === perfSettings?.softness &&
+    sameCameraStyle(applied?.cameraStyle, style)
   const receipt =
     applied?.templateId === templateId && settingsUnchanged ? `已套用到其他 ${applied.count} 张图片` : ''
 
@@ -79,9 +107,15 @@ function ApplyToOthers({ itemId, templateId }: ApplyToOthersProps) {
         type="button"
         className="btn btn--small"
         disabled={otherCount === 0}
-        title="把当前图片的边框与滑块参数应用到其他全部图片，不改各图朝向"
+        title="把当前图片的边框与滑块参数应用到其他全部图片，不改各图朝向；相机相框只同步机型与版式设置，相机名与拍摄参数保留各图自身"
         onClick={() =>
-          setApplied({ templateId, squareSettings, perfSettings, count: applyTemplateToOthers(itemId) })
+          setApplied({
+            templateId,
+            squareSettings,
+            perfSettings,
+            cameraStyle: getTemplate(templateId).camera ? style : undefined,
+            count: applyTemplateToOthers(itemId),
+          })
         }
       >
         应用至其他图片
@@ -103,7 +137,7 @@ export function CropPanel() {
 
   if (!item || item.status !== 'ready') return null
   return (
-    <section className="panel">
+    <section className="panel panel--crop">
       <div className="panel__head">
         {/* 标题标注裁剪框实际锁定的比例：方形模板锁源图比例（输出恒 1:1 由预览/导出尺寸体现） */}
         <h2 className="panel__title">裁剪（{cropRatioLabel(template, item.width, item.height)}）</h2>
@@ -121,7 +155,11 @@ export function CropPanel() {
               value={item.orientation}
               onChange={(mode) => setItemOrientation(item.id, mode)}
               ariaLabel="本图方向"
-              title="只调整当前图片的朝向"
+              title={
+                template.camera
+                  ? '纵向 = 左右分栏，横向 = 上下分栏；只调整当前图片'
+                  : '只调整当前图片的朝向'
+              }
             />
           </div>
         </div>
@@ -129,6 +167,7 @@ export function CropPanel() {
       <ApplyToOthers key={item.id} itemId={item.id} templateId={item.templateId} />
       {template.perf && <PerfSettings item={item} template={template} />}
       {template.square && <SquareSettings item={item} template={template} />}
+      {template.camera && <CameraFrameSettings item={item} template={template} />}
       <div className="cropper-wrap">
         <CropBox
           image={item.url}
@@ -149,13 +188,16 @@ export function PreviewPanel() {
   const item = useSelectedItem()
   const template = useOrientedTemplate()
   const [fullscreen, setFullscreen] = useState(false)
+  // 预览渲染错误（如相机素材加载失败）：由 FramedCanvas 回传，重渲染成功或切换图片时清空
+  const [renderError, setRenderError] = useState('')
   const closeFullscreen = useCallback(() => setFullscreen(false), [])
 
   const ready = !!item && item.status === 'ready'
 
-  // 切换图片时退出全屏，避免全屏展示与选中项错位
+  // 切换图片时退出全屏并清掉上一张的错误提示，避免全屏展示 / 报错与选中项错位
   useEffect(() => {
     setFullscreen(false)
+    setRenderError('')
   }, [item?.id])
 
   // 空格快捷键打开全屏：跳过重复按键/已被处理的事件；焦点在交互元素（输入框/按钮/链接等）上时
@@ -179,7 +221,7 @@ export function PreviewPanel() {
   }, [ready, fullscreen])
 
   return (
-    <section className="panel">
+    <section className="panel panel--preview">
       <div className="panel__head">
         <h2 className="panel__title">效果预览</h2>
         <button
@@ -194,8 +236,21 @@ export function PreviewPanel() {
         </button>
       </div>
       <div className="preview-wrap">
-        {item && ready && <FramedCanvas item={item} template={template} maxEdge={PREVIEW_MAX_EDGE} className="preview-canvas" />}
+        {item && ready && (
+          <FramedCanvas
+            item={item}
+            template={template}
+            maxEdge={PREVIEW_MAX_EDGE}
+            className="preview-canvas"
+            onError={setRenderError}
+          />
+        )}
       </div>
+      {renderError && (
+        <p className="preview-error" role="alert">
+          {renderError}
+        </p>
+      )}
       {fullscreen && item && ready && (
         <PreviewOverlay item={item} template={template} onClose={closeFullscreen} />
       )}

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { decodeSize } from '../lib/image'
+import { readPhotoExif, type PhotoExif } from '../lib/exif'
+import type { CameraSettings } from '../templates/types'
 import { currentDefaults, useStore, type ImageItem } from './useStore'
 
 // 图片解码依赖浏览器 API：按文件名返回固定尺寸，其余（格式判定等）走真实实现
@@ -8,6 +10,13 @@ vi.mock('../lib/image', async (importOriginal) => ({
   decodeSize: vi.fn(async (file: File) =>
     file.name === 'tall.jpg' ? { width: 3000, height: 4000 } : { width: 4000, height: 3000 },
   ),
+}))
+
+// EXIF 读取依赖浏览器 API：exifr 读 File 走 FileReader，node 环境没有该 API 会 reject；
+// 默认返回全空串 EXIF（= 没有 EXIF），各用例按需用 mockResolvedValueOnce 覆写，其余导出走真实实现
+vi.mock('../lib/exif', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/exif')>()),
+  readPhotoExif: vi.fn(async () => ({ date: '', device: '', focal: '', aperture: '', shutter: '', iso: '' })),
 }))
 
 /** 构造最小图片项（store 的边框/方向逻辑只依赖尺寸/状态/方向） */
@@ -38,6 +47,43 @@ const makeHeic = (id: string): ImageItem => ({ ...makeItem(id, 0, 0), status: 'u
 
 /** 待导入的 JPG 文件（默认 4000×3000，见 decodeSize 桩） */
 const jpg = (name = 'photo.jpg') => new File(['x'], name, { type: 'image/jpeg' })
+
+/** 全空串 EXIF：没有 EXIF 时 readPhotoExif 的返回形态（见顶部桩） */
+const EMPTY_EXIF: PhotoExif = { date: '', device: '', focal: '', aperture: '', shutter: '', iso: '' }
+
+/** NIKON Z f 拍的照片的 EXIF（设备名命中机型 nikon-zf） */
+const ZF_EXIF: PhotoExif = {
+  date: '2026-12-01',
+  device: 'NIKON Z f',
+  focal: '35 mm',
+  aperture: 'f/1.8',
+  shutter: '1/250 s',
+  iso: 'ISO 320',
+}
+
+/** 相机相框的图片（默认横图 4000×3000，可附带 EXIF / 覆盖值等字段） */
+const cameraItem = (id: string, extra: Partial<ImageItem> = {}): ImageItem => ({
+  ...makeItem(id, 4000, 3000, 'auto', undefined, 'camera-frame'),
+  ...extra,
+})
+
+/** 没有 EXIF 设备名的图片在相机相框下的有效默认设置：默认机型 X-E5，文案随机型显示名 */
+const XE5_DEFAULTS: CameraSettings = {
+  cameraId: 'fujifilm-xe5',
+  showOriginal: true,
+  blurType: 'linear',
+  blur: 50,
+  showName: true,
+  showFocal: true,
+  showAperture: true,
+  showShutter: true,
+  showIso: true,
+  name: 'FUJIFILM X-E5',
+  focal: '',
+  aperture: '',
+  shutter: '',
+  iso: '',
+}
 
 const state = () => useStore.getState()
 /** 队列末尾的图片（追加导入的新图） */
@@ -646,5 +692,330 @@ describe('HEIC/HEIF 原生解码优先与降级', () => {
     await state().addFiles([heicFile])
     expect(state().items).toHaveLength(1)
     expect(state().items[0].status).toBe('unsupported')
+  })
+})
+
+describe('addFiles 导入时读取 EXIF', () => {
+  it('导入的图片带上读出的 EXIF', async () => {
+    vi.mocked(readPhotoExif).mockResolvedValueOnce(ZF_EXIF)
+    await state().addFiles([jpg()])
+    const item = lastItem()
+    expect(item?.status).toBe('ready')
+    expect(item?.width).toBe(4000)
+    expect(item?.exif).toEqual(ZF_EXIF)
+  })
+
+  it('逐个文件读取，各图 EXIF 与文件一一对应', async () => {
+    const grExif: PhotoExif = { ...EMPTY_EXIF, device: 'RICOH GR III', iso: 'ISO 100' }
+    vi.mocked(readPhotoExif).mockResolvedValueOnce(ZF_EXIF).mockResolvedValueOnce(grExif)
+    await state().addFiles([jpg('a.jpg'), jpg('b.jpg')])
+    expect(state().items.map((i) => i.exif)).toEqual([ZF_EXIF, grExif])
+  })
+
+  it('EXIF 尚未读完时不会提前提交（与解码并行、一起等待）', async () => {
+    let finishExif!: (exif: PhotoExif) => void
+    vi.mocked(readPhotoExif).mockImplementationOnce(
+      () => new Promise<PhotoExif>((resolve) => { finishExif = resolve }),
+    )
+    const pending = state().addFiles([jpg()])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(state().items).toHaveLength(0)
+    finishExif(ZF_EXIF)
+    await pending
+    expect(lastItem()?.exif).toEqual(ZF_EXIF)
+  })
+
+  it('EXIF 读取失败不阻断导入：图片照常可用，只是不带 EXIF', async () => {
+    vi.mocked(readPhotoExif).mockRejectedValueOnce(new Error('FileReader is not defined'))
+    await state().addFiles([jpg()])
+    const item = lastItem()
+    expect(item?.status).toBe('ready')
+    expect(item?.width).toBe(4000)
+    expect(item?.exif).toBeUndefined()
+  })
+
+  it('系统不支持解码的 HEIC 不带 EXIF', async () => {
+    vi.mocked(decodeSize).mockRejectedValueOnce(new Error('decode failed'))
+    await state().addFiles([new File(['x'], 'iphone.heic', { type: 'image/heic' })])
+    const item = lastItem()
+    expect(item?.status).toBe('unsupported')
+    expect(item?.exif).toBeUndefined()
+  })
+
+  it('各图都是相机相框时新图沿用，裁剪框按源图比例整幅生成', async () => {
+    useStore.setState({ items: [cameraItem('a', { width: 3000, height: 4000 })] })
+    vi.mocked(readPhotoExif).mockResolvedValueOnce(ZF_EXIF)
+    await state().addFiles([jpg('tall.jpg')])
+    const item = lastItem()
+    expect(item?.templateId).toBe('camera-frame')
+    expect(item?.exif).toEqual(ZF_EXIF)
+    // 相机相框裁剪比例 = 源图长短边比：竖图整幅不裁
+    expect(item?.crop).toEqual({ x: 0, y: 0, w: 1, h: 1 })
+  })
+})
+
+describe('setItemCameraSettings 单图相机相框设置', () => {
+  it('只修改目标图片，其他图片保持原样', () => {
+    useStore.setState({ items: [cameraItem('a'), cameraItem('b')] })
+    state().setItemCameraSettings('a', { blur: 70 })
+    // 没有 EXIF 的图：首次写入落在默认机型 X-E5 + 机型显示名之上
+    expect(state().items[0].cameraSettings).toEqual({ ...XE5_DEFAULTS, blur: 70 })
+    expect(state().items[1].cameraSettings).toBeUndefined()
+  })
+
+  it('首次写入即在 EXIF 默认值之上合并：NIKON Z f 拍的竖图 → 机型 Z f、相机名取机型显示名、参数沿用 EXIF', () => {
+    useStore.setState({ items: [cameraItem('a', { width: 3000, height: 4000, exif: ZF_EXIF })] })
+    state().setItemCameraSettings('a', { blur: 70 })
+    expect(state().items[0].cameraSettings).toEqual({
+      cameraId: 'nikon-zf',
+      showOriginal: true,
+      blurType: 'linear',
+      blur: 70,
+      showName: true,
+      showFocal: true,
+      showAperture: true,
+      showShutter: true,
+      showIso: true,
+      name: 'Nikon Z f',
+      focal: '35 mm',
+      aperture: 'f/1.8',
+      shutter: '1/250 s',
+      iso: 'ISO 320',
+    })
+  })
+
+  it('patch 合并：先调模糊再关单项参数，两者都保留', () => {
+    useStore.setState({ items: [cameraItem('a')] })
+    state().setItemCameraSettings('a', { blur: 70 })
+    state().setItemCameraSettings('a', { showIso: false })
+    expect(state().items[0].cameraSettings).toEqual({ ...XE5_DEFAULTS, blur: 70, showIso: false })
+  })
+
+  it('四项拍摄参数可各自独立显隐', () => {
+    useStore.setState({ items: [cameraItem('a')] })
+    state().setItemCameraSettings('a', { showFocal: false })
+    state().setItemCameraSettings('a', { showShutter: false })
+    const s = state().items[0].cameraSettings!
+    expect([s.showFocal, s.showAperture, s.showShutter, s.showIso]).toEqual([false, true, false, true])
+  })
+
+  it('模糊类型可切换，非法值被忽略', () => {
+    useStore.setState({ items: [cameraItem('a')] })
+    state().setItemCameraSettings('a', { blurType: 'gaussian' })
+    expect(state().items[0].cameraSettings?.blurType).toBe('gaussian')
+    state().setItemCameraSettings('a', { blurType: 'bogus' as never })
+    expect(state().items[0].cameraSettings?.blurType).toBe('gaussian')
+  })
+
+  it('模糊强度钳制到 0..100', () => {
+    useStore.setState({ items: [cameraItem('a')] })
+    state().setItemCameraSettings('a', { blur: 160 })
+    expect(state().items[0].cameraSettings?.blur).toBe(100)
+    state().setItemCameraSettings('a', { blur: -20 })
+    expect(state().items[0].cameraSettings?.blur).toBe(0)
+  })
+
+  it('没有 EXIF 设备名的图切换机型时相机名跟随新机型', () => {
+    useStore.setState({ items: [cameraItem('a')] })
+    state().setItemCameraSettings('a', { cameraId: 'ricoh-gr3' })
+    expect(state().items[0].cameraSettings).toEqual({ ...XE5_DEFAULTS, cameraId: 'ricoh-gr3', name: 'RICOH GR III' })
+  })
+
+  it('手动选机型时相机名同步换成新机型显示名（照片带 EXIF 也一样）', () => {
+    useStore.setState({ items: [cameraItem('a', { exif: ZF_EXIF })] })
+    state().setItemCameraSettings('a', { cameraId: 'ricoh-gr3' })
+    expect(state().items[0].cameraSettings).toMatchObject({ cameraId: 'ricoh-gr3', name: 'RICOH GR III' })
+  })
+
+  it('手动改过相机名后，再选别的机型仍同步成新机型名', () => {
+    useStore.setState({ items: [cameraItem('a')] })
+    state().setItemCameraSettings('a', { name: '我的相机' })
+    state().setItemCameraSettings('a', { cameraId: 'ricoh-gr3' })
+    expect(state().items[0].cameraSettings).toMatchObject({ cameraId: 'ricoh-gr3', name: 'RICOH GR III' })
+  })
+
+  it('重复选中当前机型只改文字时不覆盖相机名', () => {
+    useStore.setState({ items: [cameraItem('a')] })
+    state().setItemCameraSettings('a', { name: '我的相机' })
+    state().setItemCameraSettings('a', { cameraId: 'fujifilm-xe5', showName: false })
+    expect(state().items[0].cameraSettings).toMatchObject({ cameraId: 'fujifilm-xe5', name: '我的相机', showName: false })
+  })
+
+  it('空 patch 不产生新的引用（避免预览空转）', () => {
+    const items = [cameraItem('a')]
+    useStore.setState({ items })
+    state().setItemCameraSettings('a', {})
+    expect(state().items).toBe(items)
+    expect(state().items[0]).toBe(items[0])
+  })
+
+  it('不改模板 / 朝向 / 裁剪', () => {
+    const custom = { x: 0.1, y: 0.1, w: 0.5, h: 0.375 }
+    useStore.setState({ items: [cameraItem('a', { orientation: 'portrait', crop: custom })] })
+    state().setItemCameraSettings('a', { blur: 70 })
+    const a = state().items[0]
+    expect(a.templateId).toBe('camera-frame')
+    expect(a.orientation).toBe('portrait')
+    expect(a.crop).toEqual(custom)
+  })
+
+  it('不支持的图片同样可设置，不生成无效裁剪框', () => {
+    useStore.setState({ items: [{ ...makeHeic('h'), templateId: 'camera-frame' }] })
+    state().setItemCameraSettings('h', { cameraId: 'ricoh-gr3' })
+    expect(state().items[0].cameraSettings).toEqual({ ...XE5_DEFAULTS, cameraId: 'ricoh-gr3', name: 'RICOH GR III' })
+    expect(state().items[0].crop).toEqual({ x: 0, y: 0, w: 1, h: 1 })
+  })
+})
+
+describe('applyTemplateToOthers 同步相机相框样式', () => {
+  /** 源图已调整过机型 / 原图区块 / 模糊 / 显隐；相机名是源图自己的文案，不得带给目标 */
+  const styledSource = (): ImageItem =>
+    cameraItem('a', {
+      cameraSettings: {
+        ...XE5_DEFAULTS,
+        cameraId: 'ricoh-gr3',
+        name: '我的相机',
+        showOriginal: false,
+        blurType: 'gaussian',
+        blur: 80,
+        showIso: false,
+      },
+    })
+
+  it('其他图同步机型 / 原图区块 / 模糊 / 显隐，相机名与参数保留各图自身', () => {
+    useStore.setState({
+      items: [styledSource(), cameraItem('b', { exif: ZF_EXIF }), cameraItem('c', { width: 3000, height: 4000 })],
+    })
+    expect(state().applyTemplateToOthers('a')).toBe(2)
+    const [, b, c] = state().items
+    expect(b.cameraSettings).toEqual({
+      cameraId: 'ricoh-gr3',
+      showOriginal: false,
+      blurType: 'gaussian',
+      blur: 80,
+      showName: true,
+      showFocal: true,
+      showAperture: true,
+      showShutter: true,
+      showIso: false,
+      name: 'Nikon Z f',
+      focal: '35 mm',
+      aperture: 'f/1.8',
+      shutter: '1/250 s',
+      iso: 'ISO 320',
+    })
+    // 没有 EXIF 的目标图：相机名随机型跟随（不是源图的「我的相机」）
+    expect(c.cameraSettings).toEqual({
+      cameraId: 'ricoh-gr3',
+      showOriginal: false,
+      blurType: 'gaussian',
+      blur: 80,
+      showName: true,
+      showFocal: true,
+      showAperture: true,
+      showShutter: true,
+      showIso: false,
+      name: 'RICOH GR III',
+      focal: '',
+      aperture: '',
+      shutter: '',
+      iso: '',
+    })
+  })
+
+  it('目标图已手改相机名与参数：不被源图覆盖', () => {
+    useStore.setState({
+      items: [
+        cameraItem('a', { cameraSettings: { ...XE5_DEFAULTS, cameraId: 'nikon-zf', name: 'Nikon Z f', blur: 60 } }),
+        cameraItem('b', { cameraSettings: { ...XE5_DEFAULTS, name: '我的相机', focal: '28 mm', iso: 'ISO 400' } }),
+      ],
+    })
+    state().applyTemplateToOthers('a')
+    const b = state().items[1]
+    expect(b.cameraSettings).toEqual({
+      ...XE5_DEFAULTS,
+      cameraId: 'nikon-zf',
+      blur: 60,
+      name: '我的相机',
+      focal: '28 mm',
+      iso: 'ISO 400',
+    })
+  })
+
+  it('源图没有覆盖值时其他图回落样式默认值，文案仍保留目标自身', () => {
+    useStore.setState({
+      items: [
+        cameraItem('a'),
+        cameraItem('b', { cameraSettings: { ...XE5_DEFAULTS, blur: 90, showOriginal: false, name: '我的相机' } }),
+      ],
+    })
+    state().applyTemplateToOthers('a')
+    expect(state().items[1].cameraSettings).toEqual({ ...XE5_DEFAULTS, name: '我的相机' })
+  })
+
+  it('同模板也同步样式；朝向不变，裁剪按自身朝向与源图比例处理', () => {
+    const custom = { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }
+    useStore.setState({
+      items: [
+        styledSource(),
+        makeItem('b', 4000, 3000, 'auto', custom, 'xpan'), // 换框：13:7 → 源图比例 4:3
+        makeItem('c', 4000, 3000, 'portrait'), // 横图手动纵向：3:4，高度撑满、宽度收窄
+        makeItem('d', 3000, 4000), // 竖图 auto：整幅
+        cameraItem('e', { orientation: 'landscape', cameraSettings: { ...XE5_DEFAULTS, blur: 10 } }), // 同模板
+        makeHeic('h'),
+      ],
+    })
+    state().applyTemplateToOthers('a')
+    const [, b, c, d, e, h] = state().items
+    expect([b, c, d, e, h].map((i) => i.templateId)).toEqual(Array(5).fill('camera-frame'))
+    expect([b, c, d, e, h].map((i) => i.orientation)).toEqual(['auto', 'portrait', 'auto', 'landscape', 'auto'])
+    expect(b.crop).toEqual({ x: 0, y: 0, w: 1, h: 1 })
+    expect(c.crop.h).toBeCloseTo(1, 6)
+    expect(c.crop.w).toBeCloseTo(0.5625, 6)
+    expect(c.crop.x).toBeCloseTo(0.21875, 6)
+    expect(d.crop).toEqual({ x: 0, y: 0, w: 1, h: 1 })
+    expect(h.crop).toEqual({ x: 0, y: 0, w: 1, h: 1 })
+    expect(e.cameraSettings).toMatchObject({
+      cameraId: 'ricoh-gr3',
+      blurType: 'gaussian',
+      blur: 80,
+      showOriginal: false,
+      showIso: false,
+    })
+    expect(h.cameraSettings).toMatchObject({ cameraId: 'ricoh-gr3', blur: 80, showOriginal: false })
+  })
+
+  it('从相机相框切到其他模板时 cameraSettings 被清空', () => {
+    useStore.setState({
+      items: [makeItem('a', 4000, 3000), cameraItem('b', { cameraSettings: { ...XE5_DEFAULTS, blur: 90 } })],
+    })
+    state().applyTemplateToOthers('a')
+    const b = state().items[1]
+    expect(b.templateId).toBe('film-135')
+    expect(b.cameraSettings).toBeUndefined()
+  })
+
+  it('源从相机相框切到胶片后残留设置：仍清空目标，不得复制残留', () => {
+    useStore.setState({ items: [styledSource(), cameraItem('b')] })
+    // 相机相框→胶片切换会在源图上残留 cameraSettings（withAspect 展开保留）：应用时不得把残留带给目标
+    state().setItemTemplate('a', 'film-135')
+    state().applyTemplateToOthers('a')
+    const b = state().items[1]
+    expect(b.templateId).toBe('film-135')
+    expect(b.cameraSettings).toBeUndefined()
+  })
+
+  it('源图自身的设置保持不变', () => {
+    const source = styledSource()
+    useStore.setState({ items: [source, cameraItem('b')] })
+    state().applyTemplateToOthers('a')
+    expect(state().items[0]).toBe(source)
+  })
+
+  it('样式为值拷贝：之后调整源图不影响已应用图片', () => {
+    useStore.setState({ items: [styledSource(), cameraItem('b')] })
+    state().applyTemplateToOthers('a')
+    state().setItemCameraSettings('a', { blur: 10 })
+    expect(state().items[1].cameraSettings?.blur).toBe(80)
   })
 })
