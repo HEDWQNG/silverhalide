@@ -49,9 +49,13 @@ jobs:
         uses: actions/deploy-pages@v4
 
   # 2) macOS 双架构通用 DMG（同时支持 Apple M1~M4 与 Intel Mac）
+  # 注意：不要用 macos-latest——它指向 macOS arm64 运行器，容量紧张时会出现
+  # "The job was not acquired by Runner of type hosted" 而反复排队失败。
+  # 由于 Makefile 用 swiftc 交叉编译 arm64 + x86_64 再 lipo 合成，
+  # 在 Intel 运行器上产出的通用 DMG 完全相同，且 Intel 池容量更充足。
   build-macos:
     name: macOS Universal DMG (arm64 + x86_64)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
