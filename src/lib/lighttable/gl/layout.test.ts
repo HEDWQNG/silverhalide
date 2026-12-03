@@ -12,9 +12,9 @@ import {
 } from './layout'
 
 describe('常量', () => {
-  it('DPR 上限 2、触控放大镜上移 40 px', () => {
+  it('DPR 上限 2、触控放大镜上移 32 px（原 40 px 的 80%）', () => {
     expect(MAX_DPR).toBe(2)
-    expect(LOUPE_TOUCH_LIFT_PX).toBe(40)
+    expect(LOUPE_TOUCH_LIFT_PX).toBe(32)
   })
 })
 
@@ -80,7 +80,7 @@ describe('loupeCenter', () => {
     expect(loupeCenter({ x: 500, y: 400 }, stage, false)).toEqual({ x: 421, y: 321 })
   })
 
-  it('触控：先上移 R + 40 再钳制', () => {
+  it('触控：先上移 R + 32 再钳制', () => {
     const stage = { x: 1200, y: 800 }
     expect(loupeCenter({ x: 600, y: 500 }, stage, true)).toEqual({ x: 600, y: 500 - (102 + LOUPE_TOUCH_LIFT_PX) })
     // 上移后越界：钳回 111

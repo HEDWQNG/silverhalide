@@ -108,6 +108,9 @@ export function LighttableTray({ controllerRef, depsRef, persistence, holding }:
   /** 拖出：6 px 后打开对话框（drag 模式）并显示跟随指针的拖影；move / up / cancel 统一挂在窗口上 */
   const startThumbDrag = (item: LighttableItem, event: ReactPointerEvent<HTMLButtonElement>): void => {
     if (event.button !== 0) return
+    // 触控不做自定义拖出：否则手指轻微移动就会打开画幅对话框并阻止列表滚动。
+    // 触控改用轻点上台（已选画幅直接放上，未选则打开画笔幅），列表保持浏览器原生滚动。
+    if (event.pointerType === 'touch') return
     if (cleanupDragRef.current) return
     suppressClickRef.current = false
     const pointerId = event.pointerId
@@ -272,6 +275,11 @@ export function LighttableTray({ controllerRef, depsRef, persistence, holding }:
                   // 拖出结束后浏览器可能补发一次 click：吞掉它，避免又弹一次对话框
                   if (suppressClickRef.current) {
                     suppressClickRef.current = false
+                    return
+                  }
+                  // 已经定过画幅（或自由照片）的不用再问一次，直接按上次的画幅放回台上
+                  if (item.format !== null || item.free) {
+                    controllerRef.current?.placePicked(item.id, item.format, null)
                     return
                   }
                   rememberPickerOpener(event.currentTarget)

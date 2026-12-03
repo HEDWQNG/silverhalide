@@ -1913,17 +1913,48 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* 全屏观看：隐藏顶栏与托盘，舞台占满视口；右下角只留退出按钮 */
+/* 全屏观看：隐藏顶栏与托盘，舞台占满视口；右上角默认只有一枚悬浮球 */
 .lighttable.is-fullscreen .lighttable__bar,
 .lighttable.is-fullscreen .lt-tray {
   display: none;
 }
 
-.lighttable__fs-tools {
+.lighttable__fs-dock {
   position: absolute;
   top: calc(env(safe-area-inset-top) + 12px);
   right: 12px;
   z-index: 30;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.lighttable__fs-ball {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 50%;
+  background: rgba(250, 250, 248, 0.72);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #2b2b2b;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.lighttable__fs-ball:hover,
+.lighttable__fs-ball:focus-visible {
+  background: rgba(250, 250, 248, 0.95);
+  transform: scale(1.04);
+}
+
+.lighttable__fs-tools {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1934,13 +1965,40 @@ body {
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  transition: opacity 0.25s ease, transform 0.25s ease;
+  animation: lt-fs-pop 0.16s ease-out;
 }
 
-.lighttable__fs-tools.is-hidden {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-4px);
+@keyframes lt-fs-pop {
+  from {
+    opacity: 0;
+    transform: translateX(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.lighttable__fs-collapse {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-left: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.06);
+  color: #2b2b2b;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lighttable__fs-collapse:hover,
+.lighttable__fs-collapse:focus-visible {
+  background: rgba(0, 0, 0, 0.12);
 }
 
 .lighttable__fs-tools .btn {
@@ -1995,15 +2053,6 @@ body {
   display: block;
   width: 100%;
   height: 100%;
-}
-
-.lighttable__ring {
-  position: absolute;
-  display: none;
-  box-sizing: border-box;
-  pointer-events: none;
-  border: 2px solid rgba(31, 163, 230, 0.6);
-  border-radius: 3px;
 }
 
 .lt-measure {
@@ -2541,11 +2590,7 @@ body {
   display: none;
 }
 
-/* 托盘：拖出拖影与可落点高亮 */
-.lt-tray__thumb {
-  touch-action: none;
-}
-
+/* 托盘：拖出拖影与可落点高亮。缩略图不再禁用触控默认行为，否则从缩略图上起手的滑动无法滚动列表 */
 .lt-tray.is-target {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 2px rgba(232, 176, 75, 0.35);

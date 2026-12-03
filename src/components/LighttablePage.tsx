@@ -52,22 +52,26 @@ export function LighttablePage({ onSwitchTab, backRef }: LighttablePageProps) {
   const loupeZoom = useLighttableStore((s) => s.loupeZoom)
   const lampOn = useLighttableStore((s) => s.lampOn)
   const notice = useLighttableStore((s) => s.notice)
+  const restoring = useLighttableStore((s) => s.restoring)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const controllerRef = useRef<LighttableController | null>(null)
   const depsRef = useRef<ImagePipelineDeps>({ maxTextureSize: 4096 })
   const listRef = useRef<HTMLUListElement>(null)
-  const ringRefreshRef = useRef<(() => void) | null>(null)
   /** 舞台写入的「关闭最上层浮层」实现（菜单由舞台持有状态，画幅对话框在 store 里） */
   const overlayBackRef = useRef<(() => boolean) | null>(null)
 
   const [zoomLabel, setZoomLabel] = useState('适合窗口')
   const [zoomed, setZoomed] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
-  /** 全屏右上工具条：默认淡入后自动隐去，指针靠近右上角或悬停 / 聚焦时再出现 */
-  const [fsControlsShown, setFsControlsShown] = useState(false)
-  const fsToolsRef = useRef<HTMLDivElement>(null)
-  const fsHideTimerRef = useRef<number | null>(null)
+  /** 全屏右上工具：默认只有一枚悬浮球，悬停 / 点击展开，3 秒无操作自动收起 */
+  const [fsExpanded, setFsExpanded] = useState(false)
+  const fsCollapseTimerRef = useRef<number | null>(null)
+  /**
+   * 台上有照片时，每次进入观片台播放一次「关灯 → 开灯」。
+   * eligible 只在本次进入（含异步恢复）完成时判定一次：之后用户新放上照片不再触发。
+   */
+  const lampEligibleRef = useRef(true)
   const [holding, setHolding] = useState(false)
   const [glError, setGlError] = useState<string | null>(null)
   const [hint, setHint] = useState('')
@@ -97,45 +101,51 @@ export function LighttablePage({ onSwitchTab, backRef }: LighttablePageProps) {
     else enterFullscreen()
   }
 
-  const clearFsHide = (): void => {
-    if (fsHideTimerRef.current !== null) {
-      window.clearTimeout(fsHideTimerRef.current)
-      fsHideTimerRef.current = null
+  const clearFsCollapse = (): void => {
+    if (fsCollapseTimerRef.current !== null) {
+      window.clearTimeout(fsCollapseTimerRef.current)
+      fsCollapseTimerRef.current = null
     }
   }
-  const scheduleFsHide = (): void => {
-    clearFsHide()
-    fsHideTimerRef.current = window.setTimeout(() => {
-      fsHideTimerRef.current = null
-      // 指针正停在工具条上或焦点还在里面时不收起
-      const el = fsToolsRef.current
-      if (el && (el.matches(':hover') || el.contains(document.activeElement))) return
-      setFsControlsShown(false)
-    }, 2400)
+  /** 3 秒内没有操作就收回悬浮球 */
+  const scheduleFsCollapse = (): void => {
+    clearFsCollapse()
+    fsCollapseTimerRef.current = window.setTimeout(() => {
+      fsCollapseTimerRef.current = null
+      setFsExpanded(false)
+    }, 3000)
+  }
+  const expandFs = (): void => {
+    setFsExpanded(true)
+    scheduleFsCollapse()
+  }
+  const collapseFs = (): void => {
+    clearFsCollapse()
+    setFsExpanded(false)
   }
 
-  // 全屏工具条的出现 / 消失：刚进入时先露一下，指针进入右上角区域再唤出
+  // 进入全屏先只显示悬浮球；退出全屏一并清掉计时器
   useEffect(() => {
-    if (!fullscreen) {
-      setFsControlsShown(false)
-      return
-    }
-    setFsControlsShown(true)
-    scheduleFsHide()
-    const onMove = (event: PointerEvent): void => {
-      if (event.clientY < 160 && event.clientX > window.innerWidth - 460) {
-        setFsControlsShown(true)
-        scheduleFsHide()
-      }
-    }
-    window.addEventListener('pointermove', onMove, { passive: true })
-    return () => {
-      window.removeEventListener('pointermove', onMove)
-      clearFsHide()
-    }
-    // scheduleFsHide / clearFsHide 只读写 ref，不随渲染变化
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    clearFsCollapse()
+    setFsExpanded(false)
+    return () => clearFsCollapse()
   }, [fullscreen])
+
+  // 进入观片台时台上有照片就播放一次「关灯 → 开灯」：先熄灭，隔一小段再点亮，灯光按 1.4 s 响应升起。
+  // 恢复期间先不判定，等恢复结束再按恢复出的照片决定；判定后本次进入不再触发。
+  // 计时器故意不在清理里取消（StrictMode 的模拟卸载会清掉它，导致灯光停在关灯态），
+  // 回调里读 controllerRef.current，组件真卸载了就不会误点亮。
+  useEffect(() => {
+    if (!lampEligibleRef.current) return
+    const state = useLighttableStore.getState()
+    if (state.restoring) return
+    lampEligibleRef.current = false
+    if (!state.items.some((item) => item.onTable)) return
+    const controller = controllerRef.current
+    if (!controller) return
+    controller.setLamp(false)
+    window.setTimeout(() => controllerRef.current?.setLamp(true), 80)
+  }, [items, restoring])
 
   // 用户按 Esc / 系统退出真实全屏时同步状态（CSS 沉浸模式没有 fullscreenchange，由下面的键盘监听收尾）
   useEffect(() => {
@@ -295,7 +305,6 @@ export function LighttablePage({ onSwitchTab, backRef }: LighttablePageProps) {
             onHoldingChanged={setHolding}
             onGlError={setGlError}
             hint={hintText}
-            refreshRingRef={ringRefreshRef}
             overlayBackRef={overlayBackRef}
           />
           <LighttableTray
@@ -309,51 +318,67 @@ export function LighttablePage({ onSwitchTab, backRef }: LighttablePageProps) {
 
       {fullscreen && !glError && (
         <div
-          ref={fsToolsRef}
-          className={`lighttable__fs-tools${fsControlsShown ? '' : ' is-hidden'}`}
-          role="toolbar"
-          aria-label="全屏工具"
-          onPointerEnter={() => {
-            setFsControlsShown(true)
-            clearFsHide()
-          }}
-          onPointerLeave={scheduleFsHide}
-          onFocus={() => {
-            setFsControlsShown(true)
-            clearFsHide()
-          }}
+          className={`lighttable__fs-dock${fsExpanded ? ' is-open' : ''}`}
+          onPointerEnter={expandFs}
+          onPointerMove={scheduleFsCollapse}
+          onPointerLeave={scheduleFsCollapse}
+          onFocus={expandFs}
           onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) scheduleFsHide()
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) scheduleFsCollapse()
           }}
         >
-          <button
-            type="button"
-            className={`btn btn--small lt-tool${loupe ? ' is-active' : ''}`}
-            aria-pressed={loupe}
-            aria-keyshortcuts="L"
-            title="观片镜 (L)"
-            onClick={() => controllerRef.current?.toggleLoupe()}
-          >
-            观片镜
-          </button>
-          <button
-            type="button"
-            className={`btn btn--small lt-tool${lampOn ? ' is-active' : ''}`}
-            aria-pressed={lampOn}
-            aria-keyshortcuts="P"
-            title={lampOn ? '关掉台面灯光 (P)' : '点亮台面灯光 (P)'}
-            onClick={() => controllerRef.current?.toggleLamp()}
-          >
-            {lampOn ? '关灯' : '开灯'}
-          </button>
-          <button
-            type="button"
-            className="btn btn--small"
-            title="退出全屏（Esc）"
-            onClick={exitFullscreen}
-          >
-            退出全屏
-          </button>
+          {fsExpanded ? (
+            <div className="lighttable__fs-tools" role="toolbar" aria-label="全屏工具">
+              <button
+                type="button"
+                className={`btn btn--small lt-tool${loupe ? ' is-active' : ''}`}
+                aria-pressed={loupe}
+                aria-keyshortcuts="L"
+                title="观片镜 (L)"
+                onClick={() => controllerRef.current?.toggleLoupe()}
+              >
+                观片镜
+              </button>
+              <button
+                type="button"
+                className={`btn btn--small lt-tool${lampOn ? ' is-active' : ''}`}
+                aria-pressed={lampOn}
+                aria-keyshortcuts="P"
+                title={lampOn ? '关掉台面灯光 (P)' : '点亮台面灯光 (P)'}
+                onClick={() => controllerRef.current?.toggleLamp()}
+              >
+                {lampOn ? '关灯' : '开灯'}
+              </button>
+              <button
+                type="button"
+                className="btn btn--small"
+                title="退出全屏（Esc）"
+                onClick={exitFullscreen}
+              >
+                退出全屏
+              </button>
+              <button
+                type="button"
+                className="lighttable__fs-collapse"
+                aria-label="收起全屏工具"
+                title="收起"
+                onClick={collapseFs}
+              >
+                <span aria-hidden="true">›</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="lighttable__fs-ball"
+              aria-label="展开全屏工具"
+              aria-expanded={false}
+              title="展开全屏工具"
+              onClick={expandFs}
+            >
+              <span aria-hidden="true">‹</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -371,11 +396,7 @@ export function LighttablePage({ onSwitchTab, backRef }: LighttablePageProps) {
             <button
               type="button"
               data-id={item.id}
-              onFocus={() => {
-                controllerRef.current?.selectFromKeyboard(item.id)
-                // selectFromKeyboard 在 store 订阅之后才把 keySelected 置真，补一次焦点环刷新
-                ringRefreshRef.current?.()
-              }}
+              onFocus={() => controllerRef.current?.selectFromKeyboard(item.id)}
             >
               {lighttableListLabel(item)}
             </button>
