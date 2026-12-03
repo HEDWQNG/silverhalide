@@ -35,11 +35,13 @@ const clampBlur = (v: number): number =>
  * 由照片 EXIF 推导相机相框默认设置：
  * 机型按设备名匹配首批机型，未命中（或没有 EXIF）取默认机型；
  * 相机名：设备名命中首批机型时取机型显示名（官方写法——EXIF 的 Make 常是公司全称，
- * 如「RICOH IMAGING COMPANY, LTD. GR III」，不如「RICOH GR III」简洁），
+ * 如「RICOH IMAGING COMPANY, LTD. GR III」，不如「RICOH GR」简洁），
  * 未命中时原样用 EXIF 设备名，没有 EXIF 设备名时随机型显示名；
  * 拍摄参数取 EXIF，缺失为空串（不显示该项）。
  */
 export function resolveCameraSettings(exif?: PhotoExif): CameraSettings {
+  console.log(exif);
+  
   const matched = exif?.device ? matchCameraModel(exif.device) : null
   const model = matched ?? getCameraModel(DEFAULT_CAMERA_ID)
   return {

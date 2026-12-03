@@ -317,9 +317,19 @@ const entry = await evalJS(`(async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   const samples = () => [...document.querySelectorAll('.tpl-card__sample')]
   const start = performance.now()
-  // 示例图异步加载（懒加载）：轮询直到全部示例图都解码出尺寸
-  while (performance.now() - start < 8000 && samples().some((i) => !i.naturalWidth)) await wait(50)
-  const cards = [...document.querySelectorAll('.tpl-card')]
+  // 示例图异步加载（懒加载）：轮询直到全部示例图都解码出尺寸。
+  // 卡片行数增多后末行（Color Walk）落在懒加载预取距离之外，逐轮滚到底部触发加载，结束后回到顶部。
+  while (performance.now() - start < 8000 && samples().some((i) => !i.naturalWidth)) {
+    window.scrollTo(0, document.documentElement.scrollHeight)
+    await wait(50)
+  }
+  window.scrollTo(0, 0)
+  // DOM 按列分组（左列在前），按「左1右2、左3右4」行优先交错合并，还原 GALLERY_TEMPLATES 的顺序
+  const columnCards = [...document.querySelectorAll('.tpl-column')].map((c) => [...c.querySelectorAll('.tpl-card')])
+  const cards = []
+  for (let i = 0; i < Math.max(0, ...columnCards.map((c) => c.length)); i++) {
+    for (const col of columnCards) if (col[i]) cards.push(col[i])
+  }
   return {
     count: cards.length,
     roles: cards.map((c) => c.getAttribute('role')),
@@ -340,21 +350,24 @@ const entry = await evalJS(`(async () => {
     noPickers: !document.querySelector('.header select') && !document.querySelector('.header .orientation-picker'),
   }
 })()`)
-if (entry.count !== 8) fail(`入口页应有 8 张边框卡片（编辑页可切换的 7 种边框 + Color Walk），实际 ${entry.count}`)
+if (entry.count !== 9) fail(`入口页应有 9 张边框卡片（编辑页可切换的 8 种边框 + Color Walk），实际 ${entry.count}`)
 if (!entry.roles.every((r) => r === 'button')) fail(`边框卡片应为可点击按钮角色，实际 ${JSON.stringify(entry.roles)}`)
 if (!entry.focusable) fail('边框卡片应可键盘聚焦（Tab 进入后 Enter/空格选图）')
-// 顺序与 GALLERY_TEMPLATES 一致：7 种编辑页边框在前，ColorWalk 海报殿后；下标与 entry.cards 对齐
+// 顺序与 GALLERY_TEMPLATES 一致：8 种编辑页边框在前，ColorWalk 海报殿后；下标与 entry.cards 对齐
 const EXPECT_ENTRY = [
   { name: '135 全孔', ratio: '21:20', frame: 36.75 / 35, file: 'sample2_film-135.jpg' },
   { name: 'XPan 全孔', ratio: '13:7', frame: 65 / 35, file: 'sample1_xpan.jpg' },
+  // 65:24 全孔样例 = 用户提供的成品图（原图 6048×2233）缩成 1440×532 的网页版
+  { name: '65:24 全孔', ratio: '65:24', frame: 65 / 24, file: 'sample7_xpan-65-24.jpg' },
   { name: '135 黑边', ratio: '3:2', frame: 38 / 26, file: 'sample3_film-135-normal.jpg' },
   { name: 'XPan 黑边', ratio: '65:24', frame: 67 / 26, file: 'sample4_xpan-normal.jpg' },
   // 大师边框1样例 = 用户提供的成品图静态直出（1080×1119，登记于 src/assets/samples，不过渲染管线）
   { name: '大师边框1', ratio: '1:1', frame: 1080 / 1119, file: 'sample5_square-line.jpg' },
   // 大师边框2样例 = 用户提供的成品图静态直出（1176×1080，无黑线）
   { name: '大师边框2', ratio: '1:1', frame: 1176 / 1080, file: 'sample6_square-plain.jpg' },
-  // 相机相框暂未提供示例成品图：卡片舞台留空，标签仍是「动态比例」（输出比例随「保留原图区块」与源图比例变化）
-  { name: '相机相框', ratio: '动态比例', frame: 3 / 2, file: null },
+  // 相机相框样例 = 用户提供的成品图（原图 5500×7332）缩成 1080×1440 的网页版；
+  // 卡片标签写「动态比例」（输出比例随「保留原图区块」与源图比例变化），样图本身是 3:4
+  { name: '相机相框', ratio: '动态比例', frame: 1080 / 1440, file: 'sample8_camera-frame.jpg' },
   // Color Walk 使用用户提供的 3000×4200 成品样图；输出比例动态，卡片标签不再写死 5:7
   {
     name: 'ColorWalk',
@@ -390,7 +403,7 @@ for (const [i, want] of EXPECT_ENTRY.entries()) {
 const registeredSamples = entry.cards.filter((c) => c.src)
 if (new Set(registeredSamples.map((c) => c.src)).size !== registeredSamples.length) fail('不同边框应使用各不相同的示例图')
 if (registeredSamples.length !== EXPECT_ENTRY.filter((e) => e.file).length) {
-  fail(`入口页应有 ${EXPECT_ENTRY.filter((e) => e.file).length} 张示例图（相机相框暂缺），实际 ${registeredSamples.length} 张`)
+  fail(`入口页应有 ${EXPECT_ENTRY.filter((e) => e.file).length} 张示例图，实际 ${registeredSamples.length} 张`)
 }
 const entryTotal = entry.bytes.reduce((a, b) => a + b, 0)
 // 胶片样例（长边 ≤1440）单张 ≤600KB；Color Walk 用户成品样图 3000×4200 放宽到 900KB
@@ -400,15 +413,15 @@ entry.bytes.forEach((b, i) => {
     fail(`「${EXPECT_ENTRY.filter((e) => e.file)[i].name}」示例图 ${Math.round(b / 1024)}KB 超过上限 ${Math.round(maxSampleBytes[i] / 1024)}KB`)
   }
 })
-// 6 张胶片/方形网页用样例约 1.9MB + Color Walk 成品样图约 0.8MB：上限 3MB（相机相框暂无样图）
+// 7 张胶片/方形 + 相机相框网页用样例约 2.1MB + Color Walk 成品样图约 0.8MB：上限 3MB
 if (entryTotal > 3000 * 1024) fail(`入口页示例图合计 ${(entryTotal / 1024).toFixed(0)}KB，超过 3MB`)
 if (entry.fileInputs !== 1) fail(`入口页应只有一个（画廊共用的）文件选择框，实际 ${entry.fileInputs} 个`)
 if (!entry.noEditor) fail('入口页不应出现编辑页控件（裁剪/预览/缩略图/导出栏）')
 if (!entry.noPickers) fail('入口页顶部不应出现边框/方向选择器')
-console.log(`✓ 入口页：${entry.count} 张边框卡片（6 张胶片/方形 + 相机相框 + Color Walk 成品样图，合计 ${(entryTotal / 1024).toFixed(0)}KB），无编辑页控件`)
+console.log(`✓ 入口页：${entry.count} 张边框卡片（9 张成品样图，合计 ${(entryTotal / 1024).toFixed(0)}KB），无编辑页控件`)
 
-// 1e) 入口页手机布局（320 / 360 / 390px）：两列卡片；胶片舞台随卡片宽度变矮、
-//     Color Walk 按 5:7 成品样图增高（与相机相框并排成第四行）；卡片内文字不得横向溢出
+// 1e) 入口页手机布局（320 / 360 / 390px）：两列瀑布流；卡片高度随示例图比例自适应、逐列错落，
+//     竖版成品样图（相机相框 3:4、Color Walk 5:7）的卡片更高；卡片内文字不得横向溢出
 const mobileReports = []
 for (const width of [320, 360, 390]) {
   await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true })
@@ -422,6 +435,7 @@ for (const width of [320, 360, 390]) {
       const sample = c.querySelector('.tpl-card__sample')
       const i = sample ? rect(sample) : { width: 0, height: 0 } // 未登记样例时的留空兜底
       return {
+        name: c.querySelector('.tpl-card__name').textContent,
         left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: r.width,
         stageW: s.width, stageH: s.height, imgW: i.width, imgH: i.height,
         // 全部卡片（胶片/方形/相机相框/Color Walk）都使用静态成品样图
@@ -437,46 +451,62 @@ for (const width of [320, 360, 390]) {
     }
   })()`)
   const where = `手机 ${width}px 入口页`
-  // 两列网格：m0/m1 第一行、m2/m3 第二行、m4/m5 第三行、m6（相机相框）/m7（Color Walk）并排成第四行
-  const [m0, m1, m2, m3, m4, m5, m6, m7] = entryMobile.rows
+  const rowByName = Object.fromEntries(entryMobile.rows.map((r) => [r.name, r]))
   if (entryMobile.vw !== width) fail(`${where}：视口应为 ${width}px，实际 ${entryMobile.vw}`)
   if (entryMobile.pageW > width) fail(`${where}：出现横向滚动，页面宽 ${entryMobile.pageW}`)
-  if (Math.abs(m0.top - m1.top) > 1 || m1.left < m0.right) fail(`${where}：前两张卡片应并排成一行，实际 ${JSON.stringify([m0, m1])}`)
-  if (Math.abs(m2.top - m3.top) > 1 || m3.left < m2.right) fail(`${where}：中间两张卡片应并排成一行，实际 ${JSON.stringify([m2, m3])}`)
-  if (m2.top < m0.bottom) fail(`${where}：卡片应排成多行，实际第一行底 ${m0.bottom}、第二行顶 ${m2.top}`)
-  if (Math.abs(m4.top - m5.top) > 1 || m5.left < m4.right) fail(`${where}：方形两张卡片应并排成第三行，实际 ${JSON.stringify([m4, m5])}`)
-  if (m4.top < m2.bottom) fail(`${where}：卡片应排成多行，实际第二行底 ${m2.bottom}、第三行顶 ${m4.top}`)
-  if (m6.top < m4.bottom) fail(`${where}：第四行（相机相框 + Color Walk）应在第三行之下，实际第三行底 ${m4.bottom}、第四行顶 ${m6.top}`)
-  if (Math.abs(m6.top - m7.top) > 1 || m7.left < m6.right) {
-    fail(`${where}：相机相框与 Color Walk 应并排成第四行，实际 ${JSON.stringify([m6, m7])}`)
-  }
-  // 相机相框暂未提供示例成品图：舞台留空（有高度、无图），卡片仍与 Color Walk 并排
-  if (m6.sample) fail(`${where}：相机相框暂未提供示例成品图，舞台应留空`)
-  if (!(m6.stageH > 0)) fail(`${where}：相机相框舞台应有高度，实际 ${m6.stageW}x${m6.stageH}`)
-  if (!m7.sample) fail(`${where}：Color Walk 卡片应显示静态成品样图`)
-  if (m7.imgH <= 0 || Math.abs(m7.imgW / m7.imgH - 5 / 7) > 0.02) {
-    fail(`${where}：Color Walk 样图应保持 5:7，实际 ${m7.imgW}x${m7.imgH}`)
-  }
   if (entryMobile.rows.some((r) => r.w < width * 0.4)) {
     fail(`${where}：两列下每张卡片宽应 ≥40% 视口，实际 ${entryMobile.rows.map((r) => Math.round(r.w)).join(' / ')}`)
   }
-  // 前 7 张（含留空的相机相框）舞台仍随卡片宽度等比变矮；
-  // Color Walk 成品样图为 5:7，最后一行允许舞台随样图增高（同行的相机相框卡片被拉高但舞台不变）
-  if (entryMobile.rows.slice(0, 7).some((r) => r.stageH > r.stageW * 1.1)) {
-    fail(`${where}：胶片舞台应随卡片宽度变矮（高 ≤ 1.1×宽），实际 ${entryMobile.rows.slice(0, 7).map((r) => `${Math.round(r.stageW)}x${Math.round(r.stageH)}`).join(' / ')}`)
+  // 两列瀑布流：按 left 归组，同列卡片自上而下排列且互不重叠
+  const colLefts = [...new Set(entryMobile.rows.map((r) => Math.round(r.left)))]
+  if (colLefts.length !== 2) fail(`${where}：应为两列瀑布流，实际 ${colLefts.length} 列（left=${colLefts.join(' / ')}）`)
+  const colGroups = colLefts.map((l) => entryMobile.rows.filter((r) => Math.round(r.left) === l))
+  if (colLefts[1] < Math.max(...colGroups[0].map((r) => r.right))) {
+    fail(`${where}：两列重叠，右列 left=${colLefts[1]}、左列最右 ${Math.max(...colGroups[0].map((r) => r.right))}`)
   }
-  if (m7.stageH > m7.stageW * 1.5) {
-    fail(`${where}：Color Walk 舞台应按 5:7 样图增高（高 ≤ 1.5×宽），实际 ${Math.round(m7.stageW)}x${Math.round(m7.stageH)}`)
+  for (const [colIdx, col] of colGroups.entries()) {
+    for (let i = 1; i < col.length; i++) {
+      if (col[i].top < col[i - 1].bottom) {
+        fail(`${where}：第 ${colIdx + 1} 列卡片不应重叠（${col[i - 1].name} 底 ${Math.round(col[i - 1].bottom)}、${col[i].name} 顶 ${Math.round(col[i].top)}）`)
+      }
+    }
   }
-  // 最高的示例（135 全孔 21:20）撑满舞台高度，最宽的示例（XPan 黑边 67:26）撑满舞台宽度
-  if (m0.imgH < m0.stageH * 0.85) fail(`${where}：「135 全孔」示例图应撑满舞台高度，实际图高 ${m0.imgH} / 舞台高 ${m0.stageH}`)
-  if (m3.imgW < m3.stageW * 0.85) fail(`${where}：「XPan 黑边」示例图应撑满舞台宽度，实际图宽 ${m3.imgW} / 舞台宽 ${m3.stageW}`)
+  // 瀑布流特征：卡片高度随示例图比例各不相同，不再两两等高成行
+  const cardHeights = entryMobile.rows.map((r) => r.bottom - r.top)
+  if (Math.max(...cardHeights) - Math.min(...cardHeights) < 20) {
+    fail(`${where}：卡片高度应随示例图比例自适应，实际 ${cardHeights.map((h) => Math.round(h)).join(' / ')}`)
+  }
+  // 所有有样图的卡片：图片按卡片宽度等比撑满舞台（高度自适应）
+  if (entryMobile.rows.some((r) => r.sample && r.imgW < r.stageW * 0.85)) {
+    fail(`${where}：示例图应撑满舞台宽度，实际 ${entryMobile.rows.filter((r) => r.sample).map((r) => `${Math.round(r.imgW)}/${Math.round(r.stageW)}`).join(' / ')}`)
+  }
+  // 65:24 全孔成品样图 65:24（1440×532）：舞台由样图比例撑开
+  const xpan6524 = rowByName['65:24 全孔']
+  if (!xpan6524.sample) fail(`${where}：65:24 全孔卡片应显示静态成品样图`)
+  if (xpan6524.imgH <= 0 || Math.abs(xpan6524.imgW / xpan6524.imgH - 65 / 24) > 0.02) {
+    fail(`${where}：65:24 全孔样图应保持 65:24，实际 ${xpan6524.imgW}x${xpan6524.imgH}`)
+  }
+  // 相机相框样图 3:4、Color Walk 样图 5:7，且竖版样图的舞台明显高于横版
+  const camera = rowByName['相机相框']
+  const colorWalk = rowByName['ColorWalk']
+  const film135 = rowByName['135 全孔']
+  if (!camera.sample) fail(`${where}：相机相框卡片应显示静态成品样图`)
+  if (camera.imgH <= 0 || Math.abs(camera.imgW / camera.imgH - 3 / 4) > 0.02) {
+    fail(`${where}：相机相框样图应保持 3:4，实际 ${camera.imgW}x${camera.imgH}`)
+  }
+  if (!colorWalk.sample) fail(`${where}：Color Walk 卡片应显示静态成品样图`)
+  if (colorWalk.imgH <= 0 || Math.abs(colorWalk.imgW / colorWalk.imgH - 5 / 7) > 0.02) {
+    fail(`${where}：Color Walk 样图应保持 5:7，实际 ${colorWalk.imgW}x${colorWalk.imgH}`)
+  }
+  if (camera.stageH <= film135.stageH) {
+    fail(`${where}：竖版相机相框舞台应高于横版 135 全孔舞台，实际 ${Math.round(camera.stageH)} / ${Math.round(film135.stageH)}`)
+  }
   if (entryMobile.rows.some((r) => r.overflow > 0)) fail(`${where}：卡片内文字横向溢出 ${JSON.stringify(entryMobile.rows.map((r) => r.overflow))}`)
-  mobileReports.push(`${width}px 卡片宽 ${Math.round(m0.w)}、舞台 ${Math.round(m0.stageW)}x${Math.round(m0.stageH)}、第四行 ${Math.round(m6.stageW)}x${Math.round(m6.stageH)}/${Math.round(m7.stageW)}x${Math.round(m7.stageH)}`)
+  mobileReports.push(`${width}px 每列宽 ${Math.round(colGroups[0][0].w)}、卡片高 ${cardHeights.map((h) => Math.round(h)).join('/')}`)
 }
 await send('Emulation.clearDeviceMetricsOverride')
 await sleep(400)
-console.log(`✓ 入口页手机布局：两列多行（胶片/方形 3 行 + 相机相框/Color Walk 并排 1 行），成品样图正常显示、文字无溢出（${mobileReports.join('；')}）`)
+console.log(`✓ 入口页手机布局：两列瀑布流（卡片高度随示例图比例自适应、逐列错落），成品样图正常显示、文字无溢出（${mobileReports.join('；')}）`)
 
 // 2) DOM 流程：入口页点卡片 → 文件选择 → 进入编辑页 → 预览 → 裁剪框拖拽缩放
 const flow = await evalJS(`(async () => {
@@ -560,7 +590,7 @@ const sw = await evalJS(`(async () => {
 })()`)
 if (!sw.w || Math.abs(sw.w / sw.h - 65 / 35) > 0.02) fail(`切换模板后预览比例错误: ${sw.w}x${sw.h}`)
 if (sw.value !== 'xpan') fail(`下拉框应选中 xpan，实际 ${sw.value}`)
-if (sw.options.length !== 7) fail(`本图边框下拉框应有 7 个选项，实际 ${sw.options.length} 个: ${sw.options.join(' / ')}`)
+if (sw.options.length !== 8) fail(`本图边框下拉框应有 8 个选项，实际 ${sw.options.length} 个: ${sw.options.join(' / ')}`)
 if (sw.options[1] !== 'XPan 全孔') fail(`XPan 选项应仅显示边框名「XPan 全孔」: ${sw.options[1]}`)
 console.log(`✓ 本图边框下拉：${sw.options.join(' / ')}；切换后预览 ${sw.w}x${sw.h}（13:7），标签「${sw.options[1]}」`)
 
@@ -808,7 +838,7 @@ if (Math.abs(ratioOf(perBorder.firstDefault) - 36.75 / 35) > 0.02) {
   fail(`第一张默认边框应 135（21:20），实际 ${perBorder.firstDefault.w}x${perBorder.firstDefault.h}`)
 }
 // 下拉框选项仅显示边框名（用户要求删除比例后缀），横纵两向一致；相机相框排在大师边框2 之后、与 TEMPLATES 顺序一致
-const EXPECT_OPTIONS = ['135 全孔', 'XPan 全孔', '135 黑边', 'XPan 黑边', '大师边框1', '大师边框2', '相机相框']
+const EXPECT_OPTIONS = ['135 全孔', 'XPan 全孔', '65:24 全孔', '135 黑边', 'XPan 黑边', '大师边框1', '大师边框2', '相机相框']
 if (perBorder.firstOptions.join('|') !== EXPECT_OPTIONS.join('|')) {
   fail(`横图的下拉框选项应为 ${EXPECT_OPTIONS.join(' / ')}，实际 ${perBorder.firstOptions.join(' / ')}`)
 }
@@ -826,7 +856,7 @@ if (Math.abs(perBorder.firstXpanPortraitCrop - 35 / 65) > 0.02) {
   fail(`XPan + 本图纵向裁剪框应锁 7:13，实际 ${perBorder.firstXpanPortraitCrop.toFixed(3)}`)
 }
 // 纵向下拉框选项与横向一致（仅边框名，不带比例）
-const EXPECT_PORTRAIT = ['135 全孔', 'XPan 全孔', '135 黑边', 'XPan 黑边', '大师边框1', '大师边框2', '相机相框']
+const EXPECT_PORTRAIT = ['135 全孔', 'XPan 全孔', '65:24 全孔', '135 黑边', 'XPan 黑边', '大师边框1', '大师边框2', '相机相框']
 if (perBorder.portraitOptions.join('|') !== EXPECT_PORTRAIT.join('|')) {
   fail(`纵图的下拉框选项应为 ${EXPECT_PORTRAIT.join(' / ')}，实际 ${perBorder.portraitOptions.join(' / ')}`)
 }
@@ -870,12 +900,12 @@ const blackBorder = await evalJS(`(async () => {
   await wait(900)
   const n135 = preview()
   const n135Crop = cropRatio()
-  const label135 = sel().options[2].textContent
+  const label135 = sel().options[3].textContent
   setTpl('xpan-normal') // 本图 XPan 黑边
   await wait(900)
   const nxpan = preview()
   const nxpanCrop = cropRatio()
-  const labelXpan = sel().options[3].textContent
+  const labelXpan = sel().options[4].textContent
   itemOri(2).click() // 本图纵向
   await wait(900)
   const port = preview()
@@ -1210,6 +1240,8 @@ const roundTrip = await evalJS(`(async () => {
     onEntry: onEntry(),
     note: note(),
     samples: await poll(() => {
+      // 瀑布流卡片更高，页面变长：底部样图可能落在懒加载预取距离之外，逐轮滚到底触发加载
+      window.scrollTo(0, document.documentElement.scrollHeight)
       const imgs = [...document.querySelectorAll('.tpl-card__sample')]
       return imgs.length && imgs.every((i) => i.naturalWidth > 0) ? imgs.length : 0
     }),
@@ -1250,8 +1282,9 @@ const roundTrip = await evalJS(`(async () => {
     await wait(300)
     return message
   }
-  const pick = async (cardIndex, files) => {
-    cards[cardIndex].click()
+  // 按卡片名点选：两列瀑布流下 DOM 顺序是列优先，下标不再对应视觉顺序
+  const pick = async (cardName, files) => {
+    cards.find((c) => c.querySelector('.tpl-card__name').textContent === cardName).click()
     const dt = new DataTransfer()
     for (const f of files) dt.items.add(f)
     input.files = dt.files
@@ -1261,12 +1294,12 @@ const roundTrip = await evalJS(`(async () => {
   const fresh = [await mkFile('fresh-a.png', '#ff00ff'), await mkFile('fresh-b.png', '#00ffff')]
 
   // 取消替换：对话框点「取消」→ 不动原批次，仍停留在入口页
-  await pick(1, fresh)
+  await pick('XPan 全孔', fresh)
   const confirmMessage = await answerConfirm(false)
   const afterCancel = { onEntry: onEntry(), note: note(), confirmMessage }
 
   // 确认替换：以所点卡片（XPan 黑边）发起新一批，全部图片默认为该边框
-  await pick(3, fresh)
+  await pick('XPan 黑边', fresh)
   await answerConfirm(true)
   const replaced = {
     onEditor: onEditor(),
@@ -1291,8 +1324,8 @@ const roundTrip = await evalJS(`(async () => {
 })()`)
 if (!roundTrip.left.onEntry) fail('点击「返回入口」后应回到入口页')
 if (!roundTrip.left.note.includes('3 张图片')) fail(`入口页应提示正在编辑的图片数，实际「${roundTrip.left.note}」`)
-// 卡片 8 张，其中相机相框暂无示例成品图 → 应有 7 张样图，且都已解码
-if (roundTrip.left.samples !== 7) fail(`返回入口后 7 张已登记样图的卡片都应正常显示，实际 ${roundTrip.left.samples} 张`)
+// 9 张卡片都有示例成品图，且都已解码
+if (roundTrip.left.samples !== 9) fail(`返回入口后 9 张卡片的示例图都应正常显示，实际 ${roundTrip.left.samples} 张`)
 if (!roundTrip.resumed.onEditor) fail('点击「继续编辑」后应回到编辑页')
 if (roundTrip.resumed.thumbs !== 3) fail(`继续编辑应保留原批次的 3 张图片，实际 ${roundTrip.resumed.thumbs} 张`)
 if (roundTrip.resumed.secondValue !== 'film-135-normal') {
@@ -1660,7 +1693,7 @@ const camera = await evalJS(`(async () => {
   get('显示ISO').click() // 恢复显示
 
   // 应用至其他图片：源图 A 机型 GR III / 模糊 80 / 关闭原图区块 → B 同步样式，相机名与参数保留 B 自己的 EXIF
-  setSelect(model, 'ricoh-gr3') // 手动选机型会把相机名同步成「RICOH GR III」
+  setSelect(model, 'ricoh-gr3') // 手动选机型会把相机名同步成「RICOH GR」
   const nameAfterModelSwitch = get('相机名').value
   setValue(get('相机名'), '我的 X-E5') // 再手改一次，用于验证「源图文字不会带到其他图片」
   setValue(blur, 80)
@@ -1692,7 +1725,8 @@ const camera = await evalJS(`(async () => {
   await wait(500)
   const entryInput = q('.tpl-grid input[type=file]')
   entryInput.click = () => {}
-  qa('.tpl-card')[6].click() // 第 7 张卡片 = 相机相框（顺序已由入口页断言保证）
+  // 按卡片名点选：两列瀑布流下 DOM 顺序是列优先，下标不再对应视觉顺序
+  ;[...qa('.tpl-card')].find((c) => c.querySelector('.tpl-card__name').textContent === '相机相框').click()
   const c = document.createElement('canvas')
   c.width = 400; c.height = 300
   const cx = c.getContext('2d')
@@ -1714,7 +1748,7 @@ const camera = await evalJS(`(async () => {
 
   // 追加一张理光照片（Make 用真实写法的公司全称）：沿用当前默认边框 camera-frame；
   // 机型应自动匹配 GR III，相机名取机型显示名，不原样带出 EXIF 的公司全称
-  const g = await mkPhoto(600, 800, exifOf('RICOH IMAGING COMPANY, LTD.', 'GR III', { shutter: 250, aperture: 28, iso: 400, focal: 28 }), 'gr3.jpg')
+  const g = await mkPhoto(600, 800, exifOf('RICOH IMAGING COMPANY, LTD.', 'GR IIIx', { shutter: 250, aperture: 28, iso: 400, focal: 28 }), 'gr3.jpg')
   const dt3 = new DataTransfer()
   dt3.items.add(g)
   const addInput = q('input[type=file]') // 编辑页只剩「添加图片」的文件选择框
@@ -1795,14 +1829,14 @@ if (!camPainted(camera.blur0) || !camPainted(camera.blur100)) {
   fail(`模糊设 0 / 100 后预览应正常重绘（画布 > 0、无预览错误），实际 ${JSON.stringify([camera.blur0, camera.blur100])}`)
 }
 if (camera.blur0.sum === camera.blur100.sum) fail(`模糊 0% 与 100% 的预览像素校验和相同（未重绘）：${camera.blur0.sum} / ${camera.blur100.sum}`)
-if (camera.modelOptions.join('|') !== 'FUJIFILM X-E5|Nikon Z f|RICOH GR III') fail(`机型下拉应为首批三台机型，实际 ${camera.modelOptions.join(' / ')}`)
+if (camera.modelOptions.join('|') !== 'FUJIFILM X-E5|Nikon Z f|RICOH GR') fail(`机型下拉应为首批三台机型，实际 ${camera.modelOptions.join(' / ')}`)
 if (camera.models.some((m) => m.value !== m.id || !camPainted(m))) fail(`三台机型切换后预览应正常重绘，实际 ${JSON.stringify(camera.models)}`)
 if (new Set(camera.models.map((m) => m.sum)).size !== 3) {
   fail(`三台机型的预览像素校验和应各不相同：${camera.models.map((m) => `${m.id}=${m.sum}`).join(' / ')}`)
 }
 if (camera.models[2].sum !== camera.blur100.sum) fail(`切回 X-E5 后预览应与切换前（同机型同模糊 100%）像素一致，实际 ${camera.models[2].sum} / ${camera.blur100.sum}`)
 // 手动选机型时相机名同步换成机型显示名（与照片 EXIF 无关）
-const EXPECT_MODEL_NAMES = ['Nikon Z f', 'RICOH GR III', 'FUJIFILM X-E5']
+const EXPECT_MODEL_NAMES = ['Nikon Z f', 'RICOH GR', 'FUJIFILM X-E5']
 if (camera.models.map((m) => m.name).join('|') !== EXPECT_MODEL_NAMES.join('|')) {
   fail(`手动选机型后相机名应同步为机型显示名 ${EXPECT_MODEL_NAMES.join(' / ')}，实际 ${camera.models.map((m) => m.name).join(' / ')}`)
 }
@@ -1821,7 +1855,7 @@ const camB = camera.bState
 if (!camB.ok || camB.tpl !== 'camera-frame' || !camB.present) fail(`应用后第二张应为 camera-frame 并出现设置区，实际 ${camB.tpl}`)
 if (camB.model !== 'ricoh-gr3' || camB.blur !== '80' || camB.keep !== false) fail(`第二张应同步机型 GR III / 模糊 80 / 关闭原图区块，实际 ${camBrief(camB)}`)
 // EXIF「NIKON CORPORATION / NIKON Z f」命中机型：相机名默认取机型显示名「Nikon Z f」
-if (camera.nameAfterModelSwitch !== 'RICOH GR III') fail(`手动选机型后相机名应同步为「RICOH GR III」，实际「${camera.nameAfterModelSwitch}」`)
+if (camera.nameAfterModelSwitch !== 'RICOH GR') fail(`手动选机型后相机名应同步为「RICOH GR」，实际「${camera.nameAfterModelSwitch}」`)
 if (camB.name !== 'Nikon Z f') fail(`第二张相机名应保留自身默认「Nikon Z f」（源图手改的「${camera.aState.name}」不得带过去），实际「${camB.name}」`)
 if (camB.params.join('|') !== EXIF_B_PARAMS.join('|')) fail(`第二张拍摄参数应保留自身 EXIF ${EXIF_B_PARAMS.join(' / ')}，实际 ${camB.params.join(' / ')}`)
 if (camB.ori !== 0) fail(`应用不应改第二张朝向（应仍为自动），实际 index=${camB.ori}`)
@@ -1830,7 +1864,7 @@ if (camB.preview.w !== 1200 || camB.preview.h !== 900 || camB.dims !== '当前�
 }
 if (camB.err) fail(`第二张不应有预览错误: ${camB.err}`)
 // 入口往返不回归
-if (!camera.left.onEntry || camera.left.cards !== 8) fail(`返回入口应回到入口页（8 张卡片），实际 ${JSON.stringify(camera.left)}`)
+if (!camera.left.onEntry || camera.left.cards !== 9) fail(`返回入口应回到入口页（9 张卡片），实际 ${JSON.stringify(camera.left)}`)
 if (!camera.left.note.includes('4 张图片')) fail(`入口页应提示正在编辑的图片数，实际「${camera.left.note}」`)
 const camResume = camera.resumed
 if (!camResume.ok || !camResume.onEditor || camResume.thumbs !== 4) fail(`继续编辑应回到编辑页并保留 4 张图片，实际 ${JSON.stringify(camera.resumed)}`)
@@ -1849,14 +1883,14 @@ if (camCard.preview.w !== 400 || camCard.preview.h !== 600 || camCard.dims !== '
   fail(`无 EXIF 横图 400×300 保留原图区块应上下堆叠为 400×600，实际 ${camCard.preview.w}x${camCard.preview.h} /「${camCard.dims}」/「${camCard.cropTitle}」`)
 }
 if (camCard.err) fail(`从卡片发起的新一批不应有预览错误: ${camCard.err}`)
-// 理光真实 EXIF（Make 是公司全称）：机型命中 GR III，相机名取机型显示名「RICOH GR III」，不原样带出 EXIF 全串
+// 理光真实 EXIF（Make 是公司全称）：机型命中 GR III，相机名取机型显示名「RICOH GR」，不原样带出 EXIF 全串
 const EXIF_GR_PARAMS = ['28 mm', 'f/2.8', '1/250 s', 'ISO 400']
 const camGr = camera.gr
 if (!camGr.ok || camGr.thumbs !== 2 || camGr.tpl !== 'camera-frame' || !camGr.present) {
   fail(`追加理光照片后应为 2 张图并沿用当前默认边框 camera-frame，实际 ${JSON.stringify(camera.gr)}`)
 }
-if (camGr.model !== 'ricoh-gr3') fail(`机型应由设备名「RICOH IMAGING COMPANY, LTD. GR III」自动匹配为 ricoh-gr3，实际 ${camGr.model}`)
-if (camGr.name !== 'RICOH GR III') fail(`相机名应取机型显示名「RICOH GR III」（不原样带出 EXIF 的公司全称），实际「${camGr.name}」`)
+if (camGr.model !== 'ricoh-gr3') fail(`机型应由设备名「RICOH IMAGING COMPANY, LTD. GR IIIx」自动匹配为 ricoh-gr3（GR 系列含 GR 即套用），实际 ${camGr.model}`)
+if (camGr.name !== 'RICOH GR') fail(`相机名应取机型显示名「RICOH GR」（不原样带出 EXIF 的公司全称），实际「${camGr.name}」`)
 if (camGr.params.join('|') !== EXIF_GR_PARAMS.join('|')) fail(`理光照片的四项拍摄参数应取 EXIF ${EXIF_GR_PARAMS.join(' / ')}，实际 ${camGr.params.join(' / ')}`)
 if (camGr.err) fail(`理光照片不应有预览错误: ${camGr.err}`)
 console.log(

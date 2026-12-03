@@ -326,11 +326,11 @@ describe('cameraLayout 对照 ex5（竖图区块 4160×5547，成图 8320×5547�
     expect(centerY(layout.camera)).toBeCloseTo(2773.5, 6)
   })
 
-  it('相机盒：长轴（高）= 0.66u、跨栏（宽）≈ 0.3622u（素材 379×208 按长轴 contain）', () => {
+  it('相机盒：长轴（高）= 0.66u、跨栏（宽）≈ 0.3603u（素材 2048×1118 按长轴 contain）', () => {
     expect(layout.camera.height).toBeCloseTo(0.66 * u, 6)
     expect(layout.camera.height / u).toBeCloseTo(CAMERA_BOX_ALONG, 6)
-    expect(layout.camera.width / u).toBeCloseTo(0.3622, 4)
-    expect(layout.camera.width).toBeCloseTo((208 * 0.66 * u) / 379, 6)
+    expect(layout.camera.width / u).toBeCloseTo(0.3603, 4)
+    expect(layout.camera.width).toBeCloseTo((1118 * 0.66 * u) / 2048, 6)
   })
 
   it('相机中心与 ex5 实测一致（居中），尺寸按用户要求比 ex5 参考更大', () => {

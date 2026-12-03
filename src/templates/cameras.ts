@@ -2,18 +2,19 @@ import type { CameraBlurType, CameraModel, CameraSettings } from './types'
 
 /**
  * 首批三台相机：素材为机身背面 PNG。
- * X-E5 / GR III 的屏幕玻璃已抠成透明洞（alpha=0）——照片绘于素材之下、经洞露出；
- * Z f 的素材是实拍级清晰版，屏幕是不透明的液晶屏——照片绘于素材之上、盖住屏幕区（overlay）。
+ * X-E5 的屏幕玻璃已抠成透明洞（alpha=0）——照片绘于素材之下、经洞露出（hole）；
+ * Z f 与 RICOH GR 的素材屏幕是不透明液晶屏（GR 还把屏幕区扩进了边框），
+ * 照片绘于素材之上、盖住屏幕区（overlay）。
  * screen 为屏幕区的归一化矩形（素材像素闭区间 x..x+w-1 / y..y+h-1），由像素测量标定。
  * 素材 URL 与加载在 lib/cameraFrame（模板层保持纯数据，不引入图片资源）。
  */
 export const FUJIFILM_XE5: CameraModel = {
   id: 'fujifilm-xe5',
   name: 'FUJIFILM X-E5',
-  width: 379,
-  height: 208,
-  // 洞：x 35..243、y 56..188（宽 209 × 高 133）
-  screen: { x: 35 / 379, y: 56 / 208, w: 209 / 379, h: 133 / 208 },
+  width: 2048,
+  height: 1118,
+  // 高清版素材：透明洞 x 135..1368、y 271..1051（宽 1234 × 高 781），由像素测量标定
+  screen: { x: 135 / 2048, y: 271 / 1118, w: 1234 / 2048, h: 781 / 1118 },
   screenMode: 'hole',
   aliases: ['fujifilmxe5', 'xe5'],
 }
@@ -33,15 +34,18 @@ export const NIKON_ZF: CameraModel = {
 
 export const RICOH_GR3: CameraModel = {
   id: 'ricoh-gr3',
-  name: 'RICOH GR III',
-  width: 310,
-  height: 180,
-  // 透明洞是 x 20..198、y 40..160（179 × 121），四周还有 16/24/13/14px 的纯黑边框；
-  // 按用户要求让内容区更大、机身显得更小：屏幕区向外扩进黑边（x 12..206、y 31..169 = 195 × 139），
-  // 照片因此要画在素材之上（overlay），把这一段黑边一起盖住。
-  screen: { x: 12 / 310, y: 31 / 180, w: 195 / 310, h: 139 / 180 },
+  name: 'RICOH GR',
+  width: 1106,
+  height: 659,
+  // 高清版素材：透明洞是 x 77..706、y 193..589（630 × 397），四周是均匀的深灰液晶边框（L≈14，
+  // 左 43 / 右 84 / 上 51 / 下 42px）。按「内容区大一点、机身小一点」把屏幕区向外扩进这段边框
+  // （x 48..734、y 163..618 = 687 × 456，约 +9% × +15%），照片画在素材之上（overlay）把边框一起盖住。
+  screen: { x: 48 / 1106, y: 163 / 659, w: 687 / 1106, h: 456 / 659 },
   screenMode: 'overlay',
   aliases: ['ricohgriii', 'griii'],
+  // 理光 GR 系列共用这个机型（显示名统一为「RICOH GR」）：
+  // EXIF 设备名里只要有「GR」就套用（覆盖 GR II / GR III / GR IIIx / GR Digital 等写法）
+  contains: ['gr'],
 }
 
 export const CAMERA_MODELS: CameraModel[] = [FUJIFILM_XE5, NIKON_ZF, RICOH_GR3]
@@ -88,14 +92,19 @@ export function normalizeDeviceKey(device: string): string {
 }
 
 /**
- * 按 EXIF 设备名匹配机型：归一化后以某个别名为结尾即命中。
- * 例：「FUJIFILM X-E5」→ X-E5；「NIKON Z f」→ Z f；「RICOH IMAGING COMPANY, LTD. GR III」→ GR III。
- * 「GR IIIx」不以 griii 结尾，不会被误判成 GR III。
+ * 按 EXIF 设备名匹配机型，两种规则任一命中即可：
+ * - 归一化后以 aliases 里的某个别名结尾（如「FUJIFILM X-E5」→ X-E5、「NIKON Z f」→ Z f）；
+ * - 归一化后包含 contains 里的某个关键字（如理光 GR 系列：设备名里只要有「gr」就套用 GR III，
+ *   覆盖「GR III」「GR IIIx」「GR II」「GR Digital」「RICOH GRIII」等写法）。
  */
 export function matchCameraModel(device: string): CameraModel | null {
   const key = normalizeDeviceKey(device)
   if (!key) return null
-  return CAMERA_MODELS.find((m) => m.aliases.some((a) => key.endsWith(a))) ?? null
+  return (
+    CAMERA_MODELS.find(
+      (m) => m.aliases.some((a) => key.endsWith(a)) || (m.contains ?? []).some((a) => key.includes(a)),
+    ) ?? null
+  )
 }
 
 /**

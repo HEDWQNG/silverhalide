@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import {
+  CAMERA_FRAME,
   COLOR_WALK,
   FILM_135,
   FILM_135_NORMAL,
@@ -7,31 +8,44 @@ import {
   SQUARE_LINE,
   SQUARE_PLAIN,
   XPAN,
+  XPAN_65_24,
   XPAN_NORMAL,
 } from '../templates/presets'
 import { ratioLabel } from '../templates/geometry'
 import type { FilmTemplate } from '../templates/types'
 import sampleFilm135 from '../assets/samples/sample2_film-135.jpg'
 import sampleXpan from '../assets/samples/sample1_xpan.jpg'
+import sampleXpan6524 from '../assets/samples/sample7_xpan-65-24.jpg'
 import sampleFilm135Normal from '../assets/samples/sample3_film-135-normal.jpg'
 import sampleXpanNormal from '../assets/samples/sample4_xpan-normal.jpg'
 import sampleSquareLine from '../assets/samples/sample5_square-line.jpg'
 import sampleSquarePlain from '../assets/samples/sample6_square-plain.jpg'
+import sampleCameraFrame from '../assets/samples/sample8_camera-frame.jpg'
 import sampleColorsMoments from '../assets/samples/sample-Colors,Moments.jpg'
 
 /**
  * 各边框的示例成品图（成品直接展示、不再过渲染管线），按模板 id 登记。
- * 六张胶片/方形示例是长边 ≤1440 的网页用版本；ColorWalk 使用用户提供的 3000×4200 成品样图。
- * 相机相框暂未提供示例成品图，卡片舞台留空（不合成）。新增模板时在这里补登记一张。
+ * 胶片/方形/相机相框示例都是长边 ≤1440 的网页用版本；ColorWalk 使用用户提供的 3000×4200 成品样图。
+ * 同时登记像素尺寸：瀑布流卡片的高度由示例图比例撑开，width/height 属性让浏览器在图片解码前
+ * 就按比例预留空间，避免懒加载完成时整列重排。
+ * 新增模板时在这里补登记一张，未登记的模板卡片舞台留空占位（不合成）。
  */
-const SAMPLES: Record<string, string> = {
-  [FILM_135.id]: sampleFilm135,
-  [XPAN.id]: sampleXpan,
-  [FILM_135_NORMAL.id]: sampleFilm135Normal,
-  [XPAN_NORMAL.id]: sampleXpanNormal,
-  [SQUARE_LINE.id]: sampleSquareLine,
-  [SQUARE_PLAIN.id]: sampleSquarePlain,
-  [COLOR_WALK.id]: sampleColorsMoments,
+interface SampleImage {
+  src: string
+  width: number
+  height: number
+}
+
+const SAMPLES: Record<string, SampleImage> = {
+  [FILM_135.id]: { src: sampleFilm135, width: 1440, height: 1371 },
+  [XPAN.id]: { src: sampleXpan, width: 1440, height: 775 },
+  [XPAN_65_24.id]: { src: sampleXpan6524, width: 1440, height: 532 },
+  [FILM_135_NORMAL.id]: { src: sampleFilm135Normal, width: 1440, height: 985 },
+  [XPAN_NORMAL.id]: { src: sampleXpanNormal, width: 1440, height: 559 },
+  [SQUARE_LINE.id]: { src: sampleSquareLine, width: 1080, height: 1119 },
+  [SQUARE_PLAIN.id]: { src: sampleSquarePlain, width: 1176, height: 1080 },
+  [CAMERA_FRAME.id]: { src: sampleCameraFrame, width: 1080, height: 1440 },
+  [COLOR_WALK.id]: { src: sampleColorsMoments, width: 3000, height: 4200 },
 }
 
 /**
@@ -40,7 +54,7 @@ const SAMPLES: Record<string, string> = {
  */
 function describe(template: FilmTemplate): string {
   if (template.poster) return '照片 · 自动取色 · 标题排版'
-  if (template.camera) return '原图 + 相机 · 动态模糊背景'
+  if (template.camera) return '原图 + 相机 · 动态模糊背景  已支持Nikon Zf | Fujifilm XE5 | Ricoh GR3'
   if (template.square) return template.square.line ? '方形白框 · 成像边缘黑线' : '方形白框 · 纯白无黑线'
   return template.imageArea ? '黑色片基 · 外裁齿孔' : '白色片基 · 全齿孔'
 }
@@ -55,6 +69,7 @@ interface TemplateCardProps {
 
 function TemplateCard({ template, onPick, onDrop }: TemplateCardProps) {
   const [dragOver, setDragOver] = useState(false)
+  const sample = SAMPLES[template.id]
 
   return (
     <div
@@ -80,12 +95,14 @@ function TemplateCard({ template, onPick, onDrop }: TemplateCardProps) {
         onDrop(Array.from(e.dataTransfer.files))
       }}
     >
-      <div className="tpl-card__stage">
-        {/* 舞台高度固定：图片懒加载完成前不发生布局跳动；全部模板直接展示登记的成品图 */}
-        {SAMPLES[template.id] && (
+      {/* 舞台高度随示例图比例自适应（瀑布流）；未登记样图的模板留空占位 */}
+      <div className={`tpl-card__stage${sample ? '' : ' tpl-card__stage--empty'}`}>
+        {sample && (
           <img
             className="tpl-card__sample"
-            src={SAMPLES[template.id]}
+            src={sample.src}
+            width={sample.width}
+            height={sample.height}
             alt={`${template.name}示例图`}
             loading="lazy"
             decoding="async"
@@ -112,12 +129,19 @@ interface TemplateGalleryProps {
   onStartColorWalk: (file: File) => void
 }
 
-/** 入口页边框画廊：流式展示全部边框类型，每种边框配一张示例成品图 */
+/** 入口页边框画廊：瀑布流展示全部边框类型，每种边框配一张示例成品图 */
 export function TemplateGallery({ onStart, onStartColorWalk }: TemplateGalleryProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   // 记录是哪张卡片拉起的文件选择框：change 事件里拿不到来源。
   // 用 ref 而非 state：click 后立刻同步读取，不能等 React 下一轮渲染。
   const pendingRef = useRef<FilmTemplate | null>(null)
+
+  // 行优先两列：偶数下标进左列、奇数下标进右列，视觉顺序保持「左1右2、左3右4」，
+  // 与 GALLERY_TEMPLATES 的登记顺序一致
+  const columns = [
+    GALLERY_TEMPLATES.filter((_, i) => i % 2 === 0),
+    GALLERY_TEMPLATES.filter((_, i) => i % 2 === 1),
+  ]
 
   const pick = (template: FilmTemplate) => {
     pendingRef.current = template
@@ -147,13 +171,17 @@ export function TemplateGallery({ onStart, onStartColorWalk }: TemplateGalleryPr
           e.target.value = ''
         }}
       />
-      {GALLERY_TEMPLATES.map((t) => (
-        <TemplateCard
-          key={t.id}
-          template={t}
-          onPick={() => pick(t)}
-          onDrop={(files) => start(t, files)}
-        />
+      {columns.map((column, index) => (
+        <div className="tpl-column" key={index}>
+          {column.map((t) => (
+            <TemplateCard
+              key={t.id}
+              template={t}
+              onPick={() => pick(t)}
+              onDrop={(files) => start(t, files)}
+            />
+          ))}
+        </div>
       ))}
     </div>
   )

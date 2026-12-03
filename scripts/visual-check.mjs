@@ -144,8 +144,6 @@ await evalJS(`new Promise((res, rej) => {
   }, 100)
 })`)
 
-// 入口页：等全部示例成品图（8 张卡片，相机相框暂未提供样图）加载并解码完成后再截整页（流式边框卡片）。
-// naturalWidth 只说明拿到了尺寸，像素未必已解码：据此截图会拍到空舞台
 const entrySamples = await evalJS(`(async () => {
   const imgs = [...document.querySelectorAll('.tpl-card__sample')]
   const decoded = Promise.all(imgs.map((i) => i.decode().catch(() => null)))

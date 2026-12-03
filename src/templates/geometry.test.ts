@@ -10,6 +10,7 @@ import {
   SQUARE_PLAIN,
   TEMPLATES,
   XPAN,
+  XPAN_65_24,
   XPAN_NORMAL,
   getTemplate,
 } from './presets'
@@ -43,6 +44,10 @@ describe('模板比例（物理真实参数）', () => {
     expect(templateRatio(XPAN)).toBeCloseTo(65 / 35, 6)
   })
 
+  it('65:24 全孔整框（含齿孔）为 65:24', () => {
+    expect(templateRatio(XPAN_65_24)).toBeCloseTo(65 / 24, 6)
+  })
+
   it('getTemplate 未知 id 抛错', () => {
     expect(() => getTemplate('nope')).toThrow()
   })
@@ -50,6 +55,8 @@ describe('模板比例（物理真实参数）', () => {
   it('比例标签为最简整数比（小数感知约分）', () => {
     expect(ratioLabel(FILM_135)).toBe('21:20')
     expect(ratioLabel(XPAN)).toBe('13:7')
+    expect(ratioLabel(XPAN_65_24)).toBe('65:24')
+    expect(ratioLabel(orientTemplate(XPAN_65_24, 'portrait'))).toBe('24:65')
   })
 })
 
@@ -94,6 +101,30 @@ describe('holeRects 齿孔几何', () => {
 
   it('XPan 每帧上下共 26 孔', () => {
     expect(holeRects(XPAN, 6500, 3500)).toHaveLength(26)
+  })
+
+  it('65:24 全孔齿孔按 XPan 全孔短边等比缩放（24/35），孔数 19', () => {
+    const perf = XPAN_65_24.perf!
+    expect(perf.edgeCut).toBeUndefined()
+    // 孔形/孔距/边距相对短边的比例与 XPan 全孔（短边 35）完全一致
+    for (const key of ['w', 'h', 'pitch', 'arcRise', 'edgeMargin'] as const) {
+      expect(perf[key] / 24, key).toBeCloseTo(XPAN.perf![key] / 35, 6)
+    }
+    // 孔数按短边缩放比例等比增加：13×35/24≈18.96 → 19
+    expect(perf.count).toBe(19)
+    expect(perf.count).toBeCloseTo((XPAN.perf!.count * 35) / 24, 0)
+
+    const rects = holeRects(XPAN_65_24, 6500, 2400)
+    expect(rects).toHaveLength(38)
+    // 上下两排完整落在 65×24 画布内：边距与孔高均按短边比例换算
+    const edgeY = (XPAN.perf!.edgeMargin / 35) * 2400
+    const holeH = (XPAN.perf!.h / 35) * 2400
+    expect(rects[0].y).toBeCloseTo(edgeY, 6)
+    expect(rects[19].y).toBeCloseTo(2400 - edgeY - holeH, 6)
+    expect(rects[0].height).toBeCloseTo(holeH, 6)
+    // 整排水平居中，端孔不越界
+    expect(rects[0].x).toBeCloseTo(6500 - (rects[18].x + rects[18].width), 6)
+    expect(rects[0].x).toBeGreaterThan(0)
   })
 })
 
@@ -388,6 +419,8 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
   it('全齿孔模板裁剪比例回退整框比例（不回归）', () => {
     expect(cropRatio(FILM_135)).toBeCloseTo(36.75 / 35, 6)
     expect(cropRatio(XPAN)).toBeCloseTo(65 / 35, 6)
+    expect(cropRatio(XPAN_65_24)).toBeCloseTo(65 / 24, 6)
+    expect(cropRatio(orientTemplate(XPAN_65_24, 'portrait'))).toBeCloseTo(24 / 65, 6)
   })
 
   it('比例标签基于裁剪比例（含纵向）', () => {
@@ -425,6 +458,12 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
 
   it('imageRect 全齿孔模板返回整幅画布', () => {
     expect(imageRect(FILM_135, 3675, 3500)).toEqual({ x: 0, y: 0, width: 3675, height: 3500 })
+    expect(imageRect(XPAN_65_24, 6500, 2400)).toEqual({ x: 0, y: 0, width: 6500, height: 2400 })
+  })
+
+  it('65:24 全孔输出尺寸严格按整框比例', () => {
+    expect(outputSize(XPAN_65_24, 6500, 1)).toEqual({ w: 6500, h: 2400 })
+    expect(outputSize(XPAN_65_24, 13000, 0.5)).toEqual({ w: 6500, h: 2400 })
   })
 
   it('横向齿孔仅落黑带：上下排不侵入成像区', () => {
@@ -475,10 +514,12 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
     }
   })
 
-  it('黑边模板注册进 TEMPLATES 且可按 id 取回', () => {
+  it('全齿孔/黑边模板注册进 TEMPLATES 且可按 id 取回', () => {
+    expect(getTemplate('xpan-65-24')).toBe(XPAN_65_24)
     expect(getTemplate('film-135-normal')).toBe(FILM_135_NORMAL)
     expect(getTemplate('xpan-normal')).toBe(XPAN_NORMAL)
-    expect(TEMPLATES).toHaveLength(7)
+    expect(TEMPLATES).toHaveLength(8)
+    expect(XPAN_65_24.baseFill).toBeUndefined()
     expect(FILM_135_NORMAL.baseFill).toBe('#000')
     expect(XPAN_NORMAL.baseFill).toBe('#000')
   })
@@ -488,7 +529,7 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
     expect(COLOR_WALK.poster).toEqual({ w: 1000, h: 1400 })
     expect(COLOR_WALK.perf).toBeUndefined()
     // 输出画幅动态变化；frame/poster 的 1400 仅作入口卡片占位，不参与成品比例
-    expect(GALLERY_TEMPLATES).toHaveLength(8)
+    expect(GALLERY_TEMPLATES).toHaveLength(9)
     expect(GALLERY_TEMPLATES).toContain(COLOR_WALK)
     expect(TEMPLATES).not.toContain(COLOR_WALK)
   })
@@ -498,6 +539,8 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
     expect(FILM_135.shortName).toBe('135 全孔')
     expect(XPAN.name).toBe('XPan 全孔')
     expect(XPAN.shortName).toBe('XPan 全孔')
+    expect(XPAN_65_24.name).toBe('65:24 全孔')
+    expect(XPAN_65_24.shortName).toBe('65:24 全孔')
     expect(FILM_135_NORMAL.name).toBe('135 黑边')
     expect(FILM_135_NORMAL.shortName).toBe('135 黑边')
     expect(XPAN_NORMAL.name).toBe('XPan 黑边')
@@ -505,6 +548,7 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
     expect(TEMPLATES.map((t) => t.id)).toEqual([
       'film-135',
       'xpan',
+      'xpan-65-24',
       'film-135-normal',
       'xpan-normal',
       'square-line',
