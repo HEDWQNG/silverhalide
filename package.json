@@ -1,7 +1,7 @@
 {
   "name": "silverhalide",
   "productName": "Silverhalide",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Silverhalide · 创意胶片边框：纯本地图片处理，导入 → 裁剪 → 套边框 → 导出",
   "author": "silverhalide",
   "private": true,
