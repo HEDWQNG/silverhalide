@@ -6,7 +6,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent } from 'react'
 import { FILM_FORMATS, frameOf, itemCaption, type FormatId } from '../lib/lighttable/formats'
-import { worldToScreen, type Rect, type Vec2 } from '../lib/lighttable/geometry'
+import type { Rect, Vec2 } from '../lib/lighttable/geometry'
 import { decodeForTexture, preparePhoto, releaseTextureSource, type ImagePipelineDeps } from '../lib/lighttable/images'
 import type { LighttablePersistence } from '../lib/lighttable/persistence'
 import { toPictureRecord } from '../lib/lighttable/records'
@@ -98,8 +98,6 @@ interface LighttableStageProps {
   onGlError: (message: string | null) => void
   /** 舞台中央的提示条文案（空串 = 隐藏） */
   hint: string
-  /** 页面把焦点移到隐藏列表按钮后调用，让控制器刚置上的 keySelected 立刻反映到焦点环 */
-  refreshRingRef: MutableRefObject<(() => void) | null>
   /** 安卓返回键：页面每次渲染把「关闭最上层浮层」写进这里，返回 true 表示观片台消化了 */
   overlayBackRef: MutableRefObject<(() => boolean) | null>
 }
@@ -112,12 +110,10 @@ export function LighttableStage({
   onHoldingChanged,
   onGlError,
   hint,
-  refreshRingRef,
   overlayBackRef,
 }: LighttableStageProps) {
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const ringRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   /** 指针最近位置（舞台坐标）：pointerdown / pointermove / wheel 都更新，尺寸气泡据此跟随 */
   const pointerRef = useRef<Vec2 | null>(null)
@@ -211,28 +207,6 @@ export function LighttableStage({
     let textureFrame: number | null = null
     let decoding = false
 
-    const updateRing = (): void => {
-      const ring = ringRef.current
-      if (!ring) return
-      const state = useLighttableStore.getState()
-      const item = state.selectedId === null ? undefined : state.items.find((i) => i.id === state.selectedId)
-      if (!item || !item.onTable || !controller.isKeySelected()) {
-        ring.style.display = 'none'
-        return
-      }
-      const view = controller.getView()
-      const center = worldToScreen({ x: item.x, y: item.y }, view)
-      const frame = frameOf(item)
-      const width = frame.width * view.pxPerMm + 8
-      const height = frame.height * view.pxPerMm + 8
-      ring.style.display = 'block'
-      ring.style.width = `${width}px`
-      ring.style.height = `${height}px`
-      ring.style.left = `${center.x}px`
-      ring.style.top = `${center.y}px`
-      ring.style.transform = `translate(-50%, -50%) rotate(${(-item.rotation * 180) / Math.PI}deg)`
-    }
-
     const positionMeasure = (): void => {
       const el = measureRef.current
       const pointer = pointerRef.current
@@ -246,10 +220,6 @@ export function LighttableStage({
       el.style.left = `${left}px`
       el.style.top = `${top}px`
     }
-
-    // 页面在鼠标选中并聚焦隐藏列表按钮后调用：selectFromKeyboard 刚把 keySelected 置真，
-    // 而 store 的 selectedId 订阅已经先跑过 updateRing，需要再刷一次焦点环
-    refreshRingRef.current = updateRing
 
     /** 按需解码上传：每帧处理一张，位图用完即释放（不常驻内存） */
     const ensureTextures = (): void => {
@@ -332,7 +302,6 @@ export function LighttableStage({
       },
       zoomChanged: (label, zoomed) => onZoomRef.current(label, zoomed),
       viewChanged: () => {
-        updateRing()
         positionMeasure()
       },
       reuploadTextures: () => {
@@ -384,10 +353,8 @@ export function LighttableStage({
       if (state.items !== prev.items) {
         controller.syncItems()
         ensureTextures()
-        updateRing()
         if (ready.current) persistence.schedulePlaces(state.items, controller.getView().orientation)
       }
-      if (state.selectedId !== prev.selectedId) updateRing()
       if (state.tool !== prev.tool) writePref(TOOL_KEY, state.tool)
       if (state.loupe !== prev.loupe) writePref(LOUPE_KEY, state.loupe ? '1' : '0')
       if (state.loupeZoom !== prev.loupeZoom) writePref(LOUPE_ZOOM_KEY, String(state.loupeZoom))
@@ -428,7 +395,6 @@ export function LighttableStage({
       const box = stage.getBoundingClientRect()
       controller.resize(box.width, box.height, LIGHTTABLE_STAGE_INSET)
       renderer.resize(box.width, box.height, window.devicePixelRatio || 1)
-      updateRing()
     })
     observer.observe(stage)
 
@@ -707,7 +673,6 @@ export function LighttableStage({
       }
       unsubscribe()
       observer.disconnect()
-      refreshRingRef.current = null
       window.removeEventListener('pagehide', flush)
       document.removeEventListener('visibilitychange', onVisibility)
       offContextLost()
@@ -827,7 +792,6 @@ export function LighttableStage({
       }}
     >
       <canvas ref={canvasRef} className="lighttable__canvas" aria-hidden="true" />
-      <div ref={ringRef} className="lighttable__ring" aria-hidden="true" />
       <div ref={measureRef} className="lt-measure" aria-hidden="true" />
       <div className={`lighttable__hint${hint ? ' is-visible' : ''}`} aria-hidden="true">
         {hint}

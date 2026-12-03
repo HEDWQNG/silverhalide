@@ -4,8 +4,8 @@ import type { Vec2 } from '../geometry'
 
 /** 设备像素比上限：画布像素 = CSS × min(dpr, 2) */
 export const MAX_DPR = 2
-/** 触控时放大镜上移到手指上方：先上移 R + 此值 */
-export const LOUPE_TOUCH_LIFT_PX = 40
+/** 触控时放大镜上移到手指上方：先上移 R + 此值（比桌面端留的间隔小 20%） */
+export const LOUPE_TOUCH_LIFT_PX = 32
 /** 观片镜（放大镜）可选倍率；默认 3× 与参考站一致 */
 export const LOUPE_MAGNIFICATIONS = [2, 3, 4] as const
 export const LOUPE_MAGNIFICATION: number = 3
