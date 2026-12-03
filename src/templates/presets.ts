@@ -37,6 +37,31 @@ export const XPAN: FilmTemplate = {
 }
 
 /**
+ * 65:24 全孔：宽幅全齿孔，整框（含上下齿孔）即 65×24mm（65:24 ≈ 2.71:1）。
+ * 齿孔以 XPan 全孔（65×35）的短边为基准等比缩放 24/35：
+ * 孔宽/孔高/孔距/弧高/边距同比例缩小，孔数按 13×35/24≈18.96 取 19，
+ * 使齿孔在画面中的视觉占比与 XPan 全孔一致。
+ */
+const PERF_SCALE_65_24 = 24 / 35
+
+export const XPAN_65_24: FilmTemplate = {
+  id: 'xpan-65-24',
+  name: '65:24 全孔',
+  shortName: '65:24 全孔',
+  frame: { w: 65, h: 24 },
+  perf: {
+    w: KS_1866.w * PERF_SCALE_65_24,
+    h: KS_1866.h * PERF_SCALE_65_24,
+    pitch: KS_1866.pitch * PERF_SCALE_65_24,
+    arcRise: KS_1866.arcRise * PERF_SCALE_65_24,
+    edgeMargin: KS_1866.edgeMargin * PERF_SCALE_65_24,
+    count: Math.round(13 / PERF_SCALE_65_24),
+  },
+  holeFill: '#ffffff',
+  orientation: 'landscape',
+}
+
+/**
  * 135 黑边（黑底外裁孔）：36×24mm 标准 3:2 成像，整框 38×26mm
  * （左右各 1mm 黑边、上下 1.0mm 黑带，四边等厚；孔→画面留黑 ≈0.41mm），每帧 8 孔，无边字。
  * 齿孔外裁样式（参考 ex2.jpg）：孔排外移 2.2mm 被画布裁切，仅露内侧 0.59mm。
@@ -151,6 +176,7 @@ export const CAMERA_FRAME: FilmTemplate = {
 export const TEMPLATES: FilmTemplate[] = [
   FILM_135,
   XPAN,
+  XPAN_65_24,
   FILM_135_NORMAL,
   XPAN_NORMAL,
   SQUARE_LINE,

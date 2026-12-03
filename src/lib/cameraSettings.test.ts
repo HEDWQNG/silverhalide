@@ -54,11 +54,11 @@ describe('resolveCameraSettings 由 EXIF 推导默认设置', () => {
     // 回归：早期实现原样使用设备名，GR III 的照片会显示「RICOH IMAGING COMPANY, LTD. GR III」
     const gr = resolveCameraSettings(makeExif({ device: 'RICOH IMAGING COMPANY, LTD. GR III' }))
     expect(gr.cameraId).toBe(RICOH_GR3.id)
-    expect(gr.name).toBe('RICOH GR III')
-    // 未命中首批机型的兄弟型号（GR IIIx）：机型回退默认，相机名仍原样保留 EXIF 设备名
+    expect(gr.name).toBe('RICOH GR')
+    // GR 系列的其他型号（GR IIIx）：设备名含「GR」同样套用 GR 机型，相机名取机型显示名
     const grx = resolveCameraSettings(makeExif({ device: 'RICOH IMAGING COMPANY, LTD. GR IIIx' }))
-    expect(grx.cameraId).toBe(FUJIFILM_XE5.id)
-    expect(grx.name).toBe('RICOH IMAGING COMPANY, LTD. GR IIIx')
+    expect(grx.cameraId).toBe(RICOH_GR3.id)
+    expect(grx.name).toBe('RICOH GR')
   })
 
   it('设备名未命中机型：回退默认机型，相机名仍保留 EXIF 设备名、参数仍取 EXIF', () => {

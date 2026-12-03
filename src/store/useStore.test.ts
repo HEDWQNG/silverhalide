@@ -706,7 +706,7 @@ describe('addFiles 导入时读取 EXIF', () => {
   })
 
   it('逐个文件读取，各图 EXIF 与文件一一对应', async () => {
-    const grExif: PhotoExif = { ...EMPTY_EXIF, device: 'RICOH GR III', iso: 'ISO 100' }
+    const grExif: PhotoExif = { ...EMPTY_EXIF, device: 'RICOH GR', iso: 'ISO 100' }
     vi.mocked(readPhotoExif).mockResolvedValueOnce(ZF_EXIF).mockResolvedValueOnce(grExif)
     await state().addFiles([jpg('a.jpg'), jpg('b.jpg')])
     expect(state().items.map((i) => i.exif)).toEqual([ZF_EXIF, grExif])
@@ -818,20 +818,20 @@ describe('setItemCameraSettings 单图相机相框设置', () => {
   it('没有 EXIF 设备名的图切换机型时相机名跟随新机型', () => {
     useStore.setState({ items: [cameraItem('a')] })
     state().setItemCameraSettings('a', { cameraId: 'ricoh-gr3' })
-    expect(state().items[0].cameraSettings).toEqual({ ...XE5_DEFAULTS, cameraId: 'ricoh-gr3', name: 'RICOH GR III' })
+    expect(state().items[0].cameraSettings).toEqual({ ...XE5_DEFAULTS, cameraId: 'ricoh-gr3', name: 'RICOH GR' })
   })
 
   it('手动选机型时相机名同步换成新机型显示名（照片带 EXIF 也一样）', () => {
     useStore.setState({ items: [cameraItem('a', { exif: ZF_EXIF })] })
     state().setItemCameraSettings('a', { cameraId: 'ricoh-gr3' })
-    expect(state().items[0].cameraSettings).toMatchObject({ cameraId: 'ricoh-gr3', name: 'RICOH GR III' })
+    expect(state().items[0].cameraSettings).toMatchObject({ cameraId: 'ricoh-gr3', name: 'RICOH GR' })
   })
 
   it('手动改过相机名后，再选别的机型仍同步成新机型名', () => {
     useStore.setState({ items: [cameraItem('a')] })
     state().setItemCameraSettings('a', { name: '我的相机' })
     state().setItemCameraSettings('a', { cameraId: 'ricoh-gr3' })
-    expect(state().items[0].cameraSettings).toMatchObject({ cameraId: 'ricoh-gr3', name: 'RICOH GR III' })
+    expect(state().items[0].cameraSettings).toMatchObject({ cameraId: 'ricoh-gr3', name: 'RICOH GR' })
   })
 
   it('重复选中当前机型只改文字时不覆盖相机名', () => {
@@ -862,7 +862,7 @@ describe('setItemCameraSettings 单图相机相框设置', () => {
   it('不支持的图片同样可设置，不生成无效裁剪框', () => {
     useStore.setState({ items: [{ ...makeHeic('h'), templateId: 'camera-frame' }] })
     state().setItemCameraSettings('h', { cameraId: 'ricoh-gr3' })
-    expect(state().items[0].cameraSettings).toEqual({ ...XE5_DEFAULTS, cameraId: 'ricoh-gr3', name: 'RICOH GR III' })
+    expect(state().items[0].cameraSettings).toEqual({ ...XE5_DEFAULTS, cameraId: 'ricoh-gr3', name: 'RICOH GR' })
     expect(state().items[0].crop).toEqual({ x: 0, y: 0, w: 1, h: 1 })
   })
 })
@@ -915,7 +915,7 @@ describe('applyTemplateToOthers 同步相机相框样式', () => {
       showAperture: true,
       showShutter: true,
       showIso: false,
-      name: 'RICOH GR III',
+      name: 'RICOH GR',
       focal: '',
       aperture: '',
       shutter: '',

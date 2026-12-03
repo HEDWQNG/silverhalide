@@ -99,6 +99,11 @@ export interface CameraModel {
   screenMode?: CameraScreenMode
   /** EXIF 设备名匹配别名（小写字母数字；设备名归一化后以别名结尾即命中） */
   aliases: string[]
+  /**
+   * 另一种匹配规则：设备名归一化后**包含**任一别名即命中（比 aliases 宽松）。
+   * 用于一条产品线共用一个机型素材的情况，例如理光 GR 系列（GR III / GR IIIx / GR II…都算 GR III）。
+   */
+  contains?: string[]
 }
 
 /** 相机相框每图设置；缺省值由照片 EXIF 推导（见 lib/cameraSettings） */

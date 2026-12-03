@@ -41,13 +41,25 @@ describe('matchCameraModel 按 EXIF 设备名匹配机型', () => {
     expect(matchCameraModel('Nikon Z f')).toBe(NIKON_ZF)
   })
 
-  it('理光带完整厂商前缀（RICOH IMAGING COMPANY, LTD.）仍命中 GR III', () => {
+  it('理光带完整厂商前缀（RICOH IMAGING COMPANY, LTD.）仍命中 GR 机型', () => {
     expect(matchCameraModel('RICOH IMAGING COMPANY, LTD. GR III')).toBe(RICOH_GR3)
     expect(matchCameraModel('RICOH GRIII')).toBe(RICOH_GR3)
   })
 
-  it('GR IIIx 与 Nikon Zfc 不得误命中相近机型', () => {
-    expect(matchCameraModel('GR IIIx')).toBeNull()
+  it('理光 GR 系列只要设备名含「GR」就套用 GR 机型（GR II / GR IIIx / GR Digital 等）', () => {
+    for (const device of [
+      'GR IIIx',
+      'GR II',
+      'GR Digital IV',
+      'RICOH IMAGING COMPANY, LTD. GR IIIx',
+      'RICOH GR',
+      'GR',
+    ]) {
+      expect(matchCameraModel(device), device).toBe(RICOH_GR3)
+    }
+  })
+
+  it('Nikon Zfc 不得误命中相近机型（结尾规则仍然精确）', () => {
     expect(matchCameraModel('NIKON Zfc')).toBeNull()
     expect(matchCameraModel('Nikon Z fc')).toBeNull()
   })
@@ -81,12 +93,12 @@ describe('首批三台机型（素材像素标定）', () => {
   // Z f 是实测级素材，屏幕为不透明液晶屏，矩形由「从屏幕中心做平滑区域生长」测得（内层显示区 288×192）。
   // 均为像素闭区间 x..x+w-1 / y..y+h-1。
   const measured = [
-    // X-E5 的屏幕是透明洞，照片经洞露出
-    { model: FUJIFILM_XE5, size: [379, 208], hole: { x: 35, y: 56, w: 209, h: 133 }, mode: 'hole' },
+    // X-E5 高清版素材（2048×1118）：屏幕是透明洞 x 135..1368、y 271..1051，照片经洞露出
+    { model: FUJIFILM_XE5, size: [2048, 1118], hole: { x: 135, y: 271, w: 1234, h: 781 }, mode: 'hole' },
     // Z f 已裁掉四周透明边（原 718×610 → 654×444）；屏幕是不透明液晶屏，照片盖在上面
     { model: NIKON_ZF, size: [654, 444], hole: { x: 91, y: 217, w: 288, h: 192 }, mode: 'overlay' },
-    // GR III 的屏幕区向外扩进黑边框（原洞 20,40,179,121），因此也改为 overlay
-    { model: RICOH_GR3, size: [310, 180], hole: { x: 12, y: 31, w: 195, h: 139 }, mode: 'overlay' },
+    // GR III 高清版：透明洞 77,193,630,397，屏幕区向外扩进深灰边框后为 48,163,687,456（overlay）
+    { model: RICOH_GR3, size: [1106, 659], hole: { x: 48, y: 163, w: 687, h: 456 }, mode: 'overlay' },
   ]
 
   it('屏幕模式与素材结构一致：X-E5 为透明洞，Z f / GR III 为不透明屏', () => {
@@ -107,12 +119,27 @@ describe('首批三台机型（素材像素标定）', () => {
     expect(NIKON_ZF.screen.y * NIKON_ZF.height).toBeCloseTo(300 - 83, 6)
   })
 
-  it('GR III 屏幕区扩进黑边：比原始透明洞更大，且仍落在机身内', () => {
-    // 原始洞 179×121；扩进 16/24/13/14 的黑边框后为 195×139（面积 +25%）
-    expect(RICOH_GR3.screen.w * RICOH_GR3.width).toBeCloseTo(195, 6)
-    expect(RICOH_GR3.screen.h * RICOH_GR3.height).toBeCloseTo(139, 6)
-    expect(RICOH_GR3.screen.x * RICOH_GR3.width).toBeGreaterThan(0)
-    expect((RICOH_GR3.screen.x + RICOH_GR3.screen.w) * RICOH_GR3.width).toBeLessThan(RICOH_GR3.width)
+  it('GR III 屏幕区扩进深灰边框：比原始透明洞更大，且仍落在机身内', () => {
+    // 高清版透明洞 630×397（x 77..706、y 193..589）；扩到 687×456 后约 +9% × +15%
+    const hole = { x: 77, y: 193, w: 630, h: 397 }
+    const rect = {
+      x: RICOH_GR3.screen.x * RICOH_GR3.width,
+      y: RICOH_GR3.screen.y * RICOH_GR3.height,
+      w: RICOH_GR3.screen.w * RICOH_GR3.width,
+      h: RICOH_GR3.screen.h * RICOH_GR3.height,
+    }
+    expect(rect.w).toBeCloseTo(687, 6)
+    expect(rect.h).toBeCloseTo(456, 6)
+    expect(rect.w).toBeGreaterThan(hole.w)
+    expect(rect.h).toBeGreaterThan(hole.h)
+    // 外扩后仍完全覆盖原洞，且不越出机身
+    expect(rect.x).toBeLessThanOrEqual(hole.x)
+    expect(rect.y).toBeLessThanOrEqual(hole.y)
+    expect(rect.x + rect.w).toBeGreaterThanOrEqual(hole.x + hole.w)
+    expect(rect.y + rect.h).toBeGreaterThanOrEqual(hole.y + hole.h)
+    expect(rect.x).toBeGreaterThan(0)
+    expect(rect.x + rect.w).toBeLessThan(RICOH_GR3.width)
+    expect(rect.y + rect.h).toBeLessThan(RICOH_GR3.height)
   })
 
   it('三台机型登记且 id 唯一，默认机型为 X-E5', () => {

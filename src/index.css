@@ -77,11 +77,21 @@ body {
   color: #e57373;
 }
 
-/* 边框类型流式卡片：始终两栏；手机上收紧卡片（见文末 640px 媒体查询） */
+/* 边框类型卡片：两列瀑布流。列由 JSX 按「左1右2、左3右4」行优先切好，
+   每列独立向下堆叠，卡片高度随示例图比例自适应、两列互不牵制；
+   手机上收紧卡片间距与内边距（见文末 640px 媒体查询） */
 .tpl-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  align-items: flex-start;
   gap: 14px;
+}
+
+.tpl-column {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
 }
 
 .tpl-card {
@@ -106,21 +116,25 @@ body {
   outline-offset: 2px;
 }
 
-/* 示例图舞台：各卡片等高、成品居中，不同宽高比并排对比 */
+/* 示例图舞台：高度随示例图比例撑开（瀑布流卡片不等高），成品左右居中 */
 .tpl-card__stage {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 300px;
   padding: 12px;
   background: var(--bg);
   border-radius: 10px;
 }
 
+/* 未登记示例图的模板（如 65:24 全孔）：舞台留空，但保留占位比例避免卡片塌成一条 */
+.tpl-card__stage--empty {
+  aspect-ratio: 21 / 20;
+}
+
 .tpl-card__sample {
   display: block;
-  max-width: 100%;
-  max-height: 100%;
+  width: 100%;
+  height: auto;
   border-radius: 3px;
   /* 黑边成品与深色舞台同色，用一圈淡描边勾出片基轮廓 */
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 6px 24px rgb(0 0 0 / 0.55);
@@ -1271,11 +1285,11 @@ body {
   }
 }
 
-/* 手机两列：卡片只有约 140~280px 宽，收紧内边距与字号；
-   胶片舞台不再固定 300px 高，改为随卡片宽度等比变矮（按最高的示例 135 全孔 21:20 定比例）；
-   ColorWalk 的 5:7 成品样图会把最后一行舞台按样图比例撑高。 */
+/* 手机两列瀑布流：卡片只有约 140~280px 宽，收紧内边距与字号；
+   舞台高度由示例图比例决定，竖版样图（相机相框 3:4、ColorWalk 5:7）自然更高。 */
 @media (max-width: 640px) {
-  .tpl-grid {
+  .tpl-grid,
+  .tpl-column {
     gap: 10px;
   }
 
@@ -1314,8 +1328,6 @@ body {
   }
 
   .tpl-card__stage {
-    height: auto;
-    aspect-ratio: 21 / 20;
     padding: 6px;
     border-radius: 8px;
   }
