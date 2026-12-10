@@ -14,6 +14,7 @@ import {
   shareImage,
   viewShareScale,
 } from '../lib/lighttable/share'
+import { LoadingOverlay } from './LoadingOverlay'
 
 interface LighttableShareDialogProps {
   controllerRef: MutableRefObject<LighttableController | null>
@@ -64,6 +65,8 @@ export function LighttableShareDialog({ controllerRef, onClose }: LighttableShar
   const [phase, setPhase] = useState<Phase>({ kind: 'working' })
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  /** 按钮触发的耗时操作（分享 / 复制 / 保存）期间遮罩上的文案 */
+  const [busyLabel, setBusyLabel] = useState('')
   const copiedTimerRef = useRef<number | null>(null)
 
   /** blob: URL 在卸载时释放；dataURL 不需要 */
@@ -195,6 +198,7 @@ export function LighttableShareDialog({ controllerRef, onClose }: LighttableShar
       return
     }
     setBusy(true)
+    setBusyLabel('正在分享…')
     setMessage('')
     try {
       await shareImage(phase.file)
@@ -202,14 +206,24 @@ export function LighttableShareDialog({ controllerRef, onClose }: LighttableShar
       setMessage(e instanceof Error ? e.message : '分享失败')
     } finally {
       setBusy(false)
+      setBusyLabel('')
     }
   }
 
   const handleCopy = async (): Promise<void> => {
     if (phase.kind !== 'ready' || busy) return
     setBusy(true)
-    const ok = await copyCanvasAsPng(phase.scene)
-    setBusy(false)
+    setBusyLabel('正在复制图片…')
+    let ok = false
+    try {
+      ok = await copyCanvasAsPng(phase.scene)
+    } catch (e) {
+      console.warn('观片台：复制分享图失败', e)
+    } finally {
+      // 无论成功、失败还是被浏览器拒绝，结束都必须撤掉遮罩并恢复按钮
+      setBusy(false)
+      setBusyLabel('')
+    }
     setMessage(ok ? '已复制' : '复制失败，请改用「保存图片」。')
     if (ok) {
       if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
@@ -223,6 +237,7 @@ export function LighttableShareDialog({ controllerRef, onClose }: LighttableShar
   const handleSave = async (): Promise<void> => {
     if (phase.kind !== 'ready' || busy) return
     setBusy(true)
+    setBusyLabel('正在保存图片…')
     setMessage('')
     try {
       await saveShareImage(phase.file)
@@ -231,6 +246,7 @@ export function LighttableShareDialog({ controllerRef, onClose }: LighttableShar
       setMessage(touch ? '保存失败，请改用「分享」。' : '保存失败，请改用「复制」。')
     } finally {
       setBusy(false)
+      setBusyLabel('')
     }
   }
 
@@ -258,7 +274,7 @@ export function LighttableShareDialog({ controllerRef, onClose }: LighttableShar
           分享观片台
         </h2>
         <div className="lt-share__preview">
-          {phase.kind === 'working' && <p className="lt-share__status">正在生成图片…</p>}
+          {phase.kind === 'working' && <LoadingOverlay label="正在生成图片…" />}
           {phase.kind === 'failed' && <p className="lt-share__status">这个浏览器无法生成图片。</p>}
           {phase.kind === 'ready' && (
             <img className="lt-share__image" src={phase.src} alt="观片台当前画面" />
@@ -292,6 +308,8 @@ export function LighttableShareDialog({ controllerRef, onClose }: LighttableShar
             完成
           </button>
         </div>
+        {/* 分享 / 复制 / 保存：对话框内盖加载遮罩（按钮原本就按 busy 禁用，结束无论成败都撤） */}
+        {busy && busyLabel && <LoadingOverlay label={busyLabel} />}
       </div>
     </div>,
     document.body,

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BG_PRESETS,
   COLLAGE_ASPECT_PRESETS,
@@ -6,24 +6,20 @@ import {
   exportCollageCanvas,
   getCollageAspectRatio,
   getLayoutsForCount,
+  itemPositions,
   renderGridCollage,
   type CollageLayout,
 } from '../lib/collage'
 import { getPreviewImage } from '../lib/image'
 import { DEFAULT_JPEG_QUALITY, MIN_JPEG_QUALITY } from '../lib/render'
-import type { SaveTarget } from '../lib/save'
+import { saveTargetMessage } from '../lib/save'
 import { useCollageStore } from '../store/collage'
 import { CollageFullscreen } from './CollageFullscreen'
 import { CollageStage } from './CollageStage'
+import { LoadingOverlay } from './LoadingOverlay'
 import { SortableThumbStrip } from './SortableThumbStrip'
 
 type MobileToolTab = 'layout' | 'frame' | 'export'
-
-function saveTargetMessage(target: SaveTarget, name: string): string {
-  if (target === 'gallery') return `已保存到相册：${name}`
-  if (target === 'share') return `已拉起系统分享/保存面板：${name}`
-  return `已导出：${name}`
-}
 
 /** 版式缩略线框图：直观预览等大 / 大小混排几何结构 */
 function LayoutMiniIcon({ layout }: { layout: CollageLayout }) {
@@ -75,6 +71,31 @@ export function CollagePage() {
   const [exportError, setExportError] = useState('')
 
   const addInputRef = useRef<HTMLInputElement>(null)
+
+  // 预览首帧：舞台画出第一帧前盖「正在生成预览…」，之后的联动更新（取景 / 版式 / 设置 / 加图）不再盖。
+  // 解码失败也必须撤加载态，并说明是第几张
+  const [stagePainted, setStagePainted] = useState(false)
+  const [stageDecodeError, setStageDecodeError] = useState('')
+  // 包一层：回调不带参数，不能把 setState 直接交给调用方（会被传入 undefined）
+  const onStagePainted = useCallback(() => setStagePainted(true), [])
+  const onStageDecodeError = useCallback(
+    (failedIds: string[]) => {
+      setStagePainted(true)
+      const positions = itemPositions(items, failedIds)
+      setStageDecodeError(
+        positions.length
+          ? `预览解码失败（第 ${positions.join('、')} 张），请移除该图后重新添加`
+          : '预览解码失败，请移除无法显示的图片后重新添加',
+      )
+    },
+    [items],
+  )
+  // 张数变了就清掉上一次的解码失败提示（失败的那张未必还在）；删光后再加图时舞台整棵重新挂载、
+  // 所有格子要重新解码，首帧遮罩应重新出现
+  useEffect(() => {
+    setStageDecodeError('')
+    if (items.length === 0) setStagePainted(false)
+  }, [items.length])
 
   const layouts = useMemo(() => getLayoutsForCount(items.length), [items.length])
   const activeLayout = useMemo(
@@ -166,11 +187,18 @@ export function CollagePage() {
             void addFiles(Array.from(e.dataTransfer.files))
           }}
         >
-          <span className="dropzone__icon">🧩</span>
-          <strong>{loading ? '正在导入照片…' : '点击选择多张照片开始宫格拼图'}</strong>
-          <span className="dropzone__hint">
-            支持任意张数（4 / 6 / 9 宫格等大与大小混排齐全）· 支持拖拽调序 · 纯本地处理
-          </span>
+          {/* 导入中：整块盖「半透明遮罩 + 转圈 + 文案」（原「正在导入照片…」文字提示换成遮罩） */}
+          {loading ? (
+            <LoadingOverlay label="正在导入照片…" />
+          ) : (
+            <>
+              <span className="dropzone__icon">🧩</span>
+              <strong>点击选择多张照片开始宫格拼图</strong>
+              <span className="dropzone__hint">
+                支持任意张数（4 / 6 / 9 宫格等大与大小混排齐全）· 支持拖拽调序 · 纯本地处理
+              </span>
+            </>
+          )}
           {storeNotice && <span className="export-bar__notice">{storeNotice}</span>}
         </div>
       ) : (
@@ -188,6 +216,8 @@ export function CollagePage() {
               onRemove={removeItem}
               onAddClick={() => addInputRef.current?.click()}
             />
+            {/* 页内加图（「+ 加图」或拖到预览区）的导入中：缩略图条上盖遮罩 */}
+            {loading && <LoadingOverlay label="正在导入照片…" />}
           </section>
 
           <div className="editor cw-editor collage-editor">
@@ -223,21 +253,32 @@ export function CollagePage() {
 
             {/* 全屏时只保留全屏舞台，避免两个画布同时重渲染 */}
             {!fullscreen && (
-              <CollageStage
-                items={items}
-                selectedId={selectedId}
-                swapSourceId={swapSourceId}
-                renderPreviewCanvas={renderPreviewCanvas}
-                onSelect={selectItem}
-                onSwap={swapItems}
-                onTransformChange={setItemTransform}
-                onResetTransform={resetItemTransform}
-              />
+              <div className="collage-stage-frame">
+                <CollageStage
+                  items={items}
+                  selectedId={selectedId}
+                  swapSourceId={swapSourceId}
+                  renderPreviewCanvas={renderPreviewCanvas}
+                  onSelect={selectItem}
+                  onSwap={swapItems}
+                  onTransformChange={setItemTransform}
+                  onResetTransform={resetItemTransform}
+                  onPainted={onStagePainted}
+                  onDecodeError={onStageDecodeError}
+                />
+                {/* 解码并画出第一帧之前盖「正在生成预览…」 */}
+                {!stagePainted && <LoadingOverlay label="正在生成预览…" />}
+              </div>
             )}
 
             <p className="panel__hint">
               预览区直接拖动「⠿ 序号」或格内长按即可跨格换位 · 选中后单指拖移构图 · 双指/滚轮缩放
             </p>
+            {stageDecodeError && (
+              <p className="entry__error" role="alert">
+                {stageDecodeError}
+              </p>
+            )}
 
             {fullscreen && (
               <CollageFullscreen
@@ -485,6 +526,9 @@ export function CollagePage() {
           </div>
         </>
       )}
+
+      {/* 导出是耗时操作：整页盖遮罩并拦截操作（控件原本就按 exporting 禁用） */}
+      {exporting && <LoadingOverlay page label="正在导出拼图…" />}
     </div>
   )
 }

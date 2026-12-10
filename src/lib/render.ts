@@ -152,7 +152,33 @@ function buildPerfSprite(
   return { tile, pad }
 }
 
-/** 绘制全部齿孔：建一次 sprite，逐孔 1:1 合成（分数坐标只做亚像素平移，无锯齿） */
+/**
+ * 按孔矩形列表绘制柔边齿孔：建一次 sprite（同一模板的孔几何全同），逐孔 1:1 合成
+ * （分数坐标只做亚像素平移，无锯齿）。pxPerMm 为「像素 / 毫米」，决定 sprite 里孔的像素尺寸。
+ * 齿孔观感的唯一出口：既有模板经 drawPerforations 调用，胶片条（lib/filmStrip）按窗口孔位直接调用。
+ */
+export function drawPerforationRects(
+  ctx: CanvasRenderingContext2D,
+  template: FilmTemplate,
+  rects: ReadonlyArray<Rect>,
+  pxPerMm: number,
+): void {
+  if (!template.perf || !rects.length) return
+  const sprite = buildPerfSprite(
+    template,
+    template.perf.w * pxPerMm,
+    template.perf.h * pxPerMm,
+    template.perf.arcRise * pxPerMm,
+    template.orientation === 'portrait',
+  )
+  if (!sprite) return
+  const { tile, pad } = sprite
+  for (const r of rects) {
+    ctx.drawImage(tile, 0, 0, tile.width, tile.height, r.x - pad, r.y - pad, tile.width, tile.height)
+  }
+}
+
+/** 绘制整框画布的全部齿孔：按 holeRects 居中排布的孔位调 drawPerforationRects（旧模板行为不变） */
 function drawPerforations(
   ctx: CanvasRenderingContext2D,
   template: FilmTemplate,
@@ -162,19 +188,7 @@ function drawPerforations(
   if (!template.perf) return // 方形模板无齿孔
   const rects = holeRects(template, w, h)
   if (!rects.length) return
-  const s = w / template.frame.w
-  const sprite = buildPerfSprite(
-    template,
-    template.perf.w * s,
-    template.perf.h * s,
-    template.perf.arcRise * s,
-    template.orientation === 'portrait',
-  )
-  if (!sprite) return
-  const { tile, pad } = sprite
-  for (const r of rects) {
-    ctx.drawImage(tile, 0, 0, tile.width, tile.height, r.x - pad, r.y - pad, tile.width, tile.height)
-  }
+  drawPerforationRects(ctx, template, rects, w / template.frame.w)
 }
 
 export interface RenderOptions {
@@ -187,8 +201,8 @@ export interface RenderOptions {
 /** 成像区四角圆角半径（mm）：胶片片门扫描观感，参考 ex2/ex3 四角小圆弧（各扫描约 0.15–1.4mm，取中值） */
 export const IMAGE_CORNER_MM = 0.5
 
-/** 圆角矩形路径（arcTo 四角，调用方负责 beginPath）；半径钳制到短边一半防自交 */
-function roundedRectPath(
+/** 圆角矩形路径（arcTo 四角，调用方负责 beginPath）；半径钳制到短边一半防自交。胶片条画幅裁剪同样复用 */
+export function roundedRectPath(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { useCollageStore, useLongStitchStore } from '../store/collage'
+import { LoadingOverlay } from './LoadingOverlay'
 
 type CollageMode = 'grid' | 'stitch'
 
@@ -95,6 +96,8 @@ function HubCard({ mode, name, desc, count, busy, onOpen, onDrop }: HubCardProps
         ) : (
           <StitchMock />
         )}
+        {/* 导入中：舞台上盖「半透明遮罩 + 转圈 + 文案」；卡片是 button，遮罩用 span 渲染 */}
+        {busy && <LoadingOverlay inline label="正在导入照片…" />}
       </span>
       <span className="collage-hub-card__info">
         <span className="collage-hub-card__name">{name}</span>

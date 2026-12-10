@@ -140,13 +140,15 @@ export interface CameraSettings {
  * 方形模板：square 定义白框/黑线百分比，无齿孔（perf 缺省），frame 恒 1:1。
  * 相机相框：camera 定义每图设置，输出比例随裁剪区与「保留原图区块」动态变化（frame 仅为占位）。
  * 海报模板（ColorWalk）：poster 定义画布尺寸，由独立编辑页渲染，不参与胶片批量流程。
+ * 胶片条模板（strip）：frame 为单帧占位（帧距 × 片宽），imageArea 为画幅，perf 为完整齿孔；
+ *   由独立编辑页（FilmStripPage）按张数排成胶片条渲染，不参与胶片批量流程。
  */
 export interface FilmTemplate {
   id: string
   name: string
   /** 紧凑控件显示名（如 135 全孔 / XPan 黑边） */
   shortName: string
-  /** 整框尺寸（mm，含帧间间隙与黑带），决定导出画布比例；方形模板为 1:1 占位，相机相框为 3:2 占位 */
+  /** 整框尺寸（mm，含帧间间隙与黑带），决定导出画布比例；方形模板为 1:1 占位，相机相框为 3:2 占位，胶片条为单帧占位 */
   frame: { w: number; h: number }
   /** 齿孔规格；方形模板无齿孔，缺省 */
   perf?: PerfSpec
@@ -164,4 +166,10 @@ export interface FilmTemplate {
   camera?: CameraSettings
   /** ColorWalk 海报画布规格；存在时由独立编辑页渲染，不进入胶片批量流程 */
   poster?: PosterSpec
+  /**
+   * 胶片条模板标记（135胶片条）：存在时由独立编辑页把多张图排成一条胶片条渲染，
+   * 不进入胶片批量流程。几何全部读自模板本身：frame.w 为帧距、frame.h 为片宽、
+   * imageArea 为画幅、perf 为完整齿孔（每帧孔排居中于画幅）。
+   */
+  strip?: boolean
 }

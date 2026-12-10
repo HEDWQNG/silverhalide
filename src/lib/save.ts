@@ -4,6 +4,13 @@ import { isIosWeb, isNativeApp } from './platform'
 /** 导出产物的最终去向：浏览器下载 / 系统相册 / 系统分享面板 */
 export type SaveTarget = 'download' | 'gallery' | 'share'
 
+/** 导出完成后给用户看的去向提示（宫格拼图 / 长拼图 / 胶片条共用） */
+export function saveTargetMessage(target: SaveTarget, name: string): string {
+  if (target === 'gallery') return `已保存到相册：${name}`
+  if (target === 'share') return `已拉起系统分享/保存面板：${name}`
+  return `已导出：${name}`
+}
+
 /** macOS 原生 WKWebView 宿主注入的桥接对象（用于直接写入下载目录或拉起原生保存面板） */
 interface MacHostWindow extends Window {
   webkit?: {

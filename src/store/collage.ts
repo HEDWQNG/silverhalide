@@ -22,14 +22,16 @@ export interface CollagePhotoItem {
 
 let collageSeq = 0
 
-function releaseCollageItems(items: CollagePhotoItem[]): void {
+/** 释放一批图片项的资源：撤销 objectURL 并清掉预览解码缓存（胶片条 store 同样复用） */
+export function releaseCollageItems(items: CollagePhotoItem[]): void {
   for (const item of items) {
     URL.revokeObjectURL(item.url)
     releasePreviewImage(item.url)
   }
 }
 
-async function decodeFilesToItems(
+/** 文件解码入库：建 objectURL、读尺寸、带默认取景；无法解码的跳过并统计 HEIC（胶片条 store 同样复用） */
+export async function decodeFilesToItems(
   files: File[],
 ): Promise<{ items: CollagePhotoItem[]; skippedHeic: number }> {
   const accepted = files.filter(isImageFile)
@@ -56,7 +58,8 @@ async function decodeFilesToItems(
   return { items, skippedHeic }
 }
 
-function clampTransform(t: CellTransform): CellTransform {
+/** 取景钳制：缩放 1–4、平移 ±1，非法值回落默认（胶片条 store 同样复用） */
+export function clampTransform(t: CellTransform): CellTransform {
   return {
     zoom: Number.isFinite(t.zoom) ? Math.min(4, Math.max(1, t.zoom)) : 1,
     panX: Number.isFinite(t.panX) ? Math.min(1, Math.max(-1, t.panX)) : 0,

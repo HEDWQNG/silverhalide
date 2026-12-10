@@ -20,7 +20,7 @@ export const PREVIEW_MAX_EDGE = 1200
 /** 导出比例：固定 1，按裁剪区原始像素导出（不再提供缩放滑块） */
 export const EXPORT_SCALE = 1
 /** 逐张下载之间的间隔：给浏览器逐个处理下载的时间，降低被合并/丢弃的概率 */
-const DOWNLOAD_GAP_MS = 300
+export const DOWNLOAD_GAP_MS = 300
 
 export type ExportFormat = 'jpeg' | 'png'
 /** 批量输出方式：逐张落盘（文件夹/逐个下载）或打包 ZIP */

@@ -9,6 +9,7 @@ import type { LighttablePersistence } from '../lib/lighttable/persistence'
 import { toPictureRecord } from '../lib/lighttable/records'
 import { RESTORE_NOTICE, useLighttableStore, type LighttableItem } from '../store/lighttable'
 import { rememberPickerOpener } from './LighttableFormatPicker'
+import { LoadingOverlay } from './LoadingOverlay'
 
 /** 缩略图拖出的启动阈值（CSS px） */
 const DRAG_THRESHOLD_PX = 6
@@ -34,6 +35,7 @@ export function LighttableTray({ controllerRef, depsRef, persistence, holding }:
   const error = useLighttableStore((s) => s.error)
   const storageWarning = useLighttableStore((s) => s.storageWarning)
   const restoring = useLighttableStore((s) => s.restoring)
+  const loading = useLighttableStore((s) => s.loading)
   const inputRef = useRef<HTMLInputElement>(null)
   const asideRef = useRef<HTMLElement>(null)
   const cleanupDragRef = useRef<(() => void) | null>(null)
@@ -317,6 +319,8 @@ export function LighttableTray({ controllerRef, depsRef, persistence, holding }:
           <img className="lt-tray__ghost-image" src={ghost.url} alt="" draggable={false} />
         </div>
       )}
+      {/* 导入中（含逐张解码 + 片边检测）：托盘区盖遮罩；并发导入时 store 等最后一批结束才收起 */}
+      {loading && <LoadingOverlay label="正在导入照片…" />}
     </aside>
   )
 }

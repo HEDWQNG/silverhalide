@@ -15,6 +15,7 @@ import type { SaveTarget } from '../lib/save'
 import { useColorWalkStore } from '../store/colorWalk'
 import { ColorWalkPreview } from './ColorWalkPreview'
 import { CropBox } from './CropBox'
+import { LoadingOverlay } from './LoadingOverlay'
 
 type Busy = '' | 'import' | 'palette' | 'image'
 type PaintTarget = 'color1' | 'color2'
@@ -264,20 +265,16 @@ export function ColorWalkPage({ onBack }: { onBack: () => void }) {
               />
             ) : (
               <div className="cw-stage__empty">
-                <span className="cw-stage__icon">{busy === 'import' ? '⏳' : '🎨'}</span>
-                <span>
-                  {busy === 'import'
-                    ? '正在读取照片…'
-                    : media
-                      ? '正在读取画面…'
-                      : '点击或拖入照片'}
-                </span>
+                <span className="cw-stage__icon">🎨</span>
+                <span>{media ? '正在读取画面…' : '点击或拖入照片'}</span>
               </div>
             )}
             <span className="cw-stage__hint">
               {media ? '点击画面换图 · 拖入文件也可替换' : '支持 JPG/PNG/WebP'}
             </span>
-            {busy === 'import' && <span className="cw-stage__busy">正在读取照片…</span>}
+            {/* 导入 / 预览解码：舞台上盖「半透明遮罩 + 转圈 + 文案」 */}
+            {busy === 'import' && <LoadingOverlay label="正在读取照片…" />}
+            {!busy && media && !source && !error && <LoadingOverlay label="正在读取画面…" />}
           </div>
           <p className="panel__hint">照片仅在本地处理 · 自动取色来自当前画面</p>
         </section>
@@ -457,6 +454,8 @@ export function ColorWalkPage({ onBack }: { onBack: () => void }) {
             </div>
 
             <div className="cw-palette">
+              {/* 自动取色：色板区盖加载遮罩（按钮原本就按 busy 禁用） */}
+              {busy === 'palette' && <LoadingOverlay label="正在提取配色…" />}
               <div className="cw-palette__head">
                 <div className="cw-paint-target" role="group" aria-label="色板点击目标">
                   <button
@@ -597,6 +596,9 @@ export function ColorWalkPage({ onBack }: { onBack: () => void }) {
           {error}
         </p>
       )}
+
+      {/* 导出是耗时操作：整页盖遮罩并拦截操作（控件原本就按 busy 禁用） */}
+      {busy === 'image' && <LoadingOverlay page label="正在导出图片…" />}
     </div>
   )
 }

@@ -8,7 +8,8 @@ import type { LighttableController } from '../lib/lighttable/controller'
 import type { ImagePipelineDeps } from '../lib/lighttable/images'
 import { LighttablePersistence } from '../lib/lighttable/persistence'
 import { createIdbPhotoStore } from '../lib/lighttable/storage'
-import { useLighttableStore } from '../store/lighttable'
+import { RESTORE_NOTICE, useLighttableStore } from '../store/lighttable'
+import { LoadingOverlay } from './LoadingOverlay'
 import { ModeTabs, type WorkspaceTab } from './ModeTabs'
 import { LighttableShareDialog } from './LighttableShareDialog'
 import { LighttableStage, lighttableListLabel } from './LighttableStage'
@@ -418,6 +419,9 @@ export function LighttablePage({ onSwitchTab, backRef }: LighttablePageProps) {
       <div className="lighttable__live" role="status" aria-live="polite">
         {notice}
       </div>
+
+      {/* 恢复上次照片期间整页不可导入：用整页遮罩（原提示「正在恢复上次的照片，请稍候…」保留在 store） */}
+      {restoring && <LoadingOverlay page label={RESTORE_NOTICE} />}
 
       <ul
         ref={listRef}

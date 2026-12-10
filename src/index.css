@@ -116,8 +116,9 @@ body {
   outline-offset: 2px;
 }
 
-/* 示例图舞台：高度随示例图比例撑开（瀑布流卡片不等高），成品左右居中 */
+/* 示例图舞台：高度随示例图比例撑开（瀑布流卡片不等高），成品左右居中；定位供导入中的加载遮罩使用 */
 .tpl-card__stage {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -198,6 +199,8 @@ body {
 
 /* 导入区 */
 .dropzone {
+  /* 定位供导入中的加载遮罩使用 */
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -876,6 +879,57 @@ body {
   text-align: center;
 }
 
+/* ── 通用加载遮罩：半透明遮罩 + 转圈 + 文案（入口导入 / 胶片条两个预览的首帧 / 胶片条导出） ──
+   局部模式盖住最近的定位父元素（父容器需 position: relative），不拦截指针；
+   整页模式（导出中）固定定位盖住视口并拦截全部操作 */
+.loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+  background: rgb(0 0 0 / 0.55);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.loading-overlay--page {
+  position: fixed;
+  z-index: 1300;
+  background: rgb(0 0 0 / 0.65);
+  border-radius: 0;
+  pointer-events: auto;
+}
+
+.loading-overlay__spinner {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border: 2.5px solid rgb(255 255 255 / 0.22);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: loading-spin 0.8s linear infinite;
+}
+
+@keyframes loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-overlay__spinner {
+    animation-duration: 1.6s;
+  }
+}
+
 /* ── ColorWalk 编辑页 ── */
 .cw-editor {
   align-items: start;
@@ -1087,6 +1141,8 @@ body {
 }
 
 .cw-palette {
+  /* 定位供自动取色的加载遮罩使用 */
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1448,6 +1504,8 @@ body {
 }
 
 .collage-hub-card__stage {
+  /* 定位供导入中的加载遮罩使用 */
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1657,6 +1715,14 @@ body {
   background: rgb(232 176 75 / 0.16);
 }
 
+/* 胶片条截取图（锁定顺序）：画幅边缘不画黄框，悬停与选中都不描边；命中区域、手势、光标不变 */
+.collage-stage--lock-swap .collage-slot-hit,
+.collage-stage--lock-swap .collage-slot-hit:hover,
+.collage-stage--lock-swap .collage-slot-hit.is-selected {
+  border-color: transparent;
+  box-shadow: none;
+}
+
 .collage-slot-hit__index {
   position: absolute;
   top: 4px;
@@ -1703,6 +1769,11 @@ body {
 }
 
 /* 照片顺序列表：主 Tab 之下、预览区之上的独立面板 */
+/* 照片顺序面板：页内加图的导入遮罩盖在它上面 */
+.collage-strip-panel {
+  position: relative;
+}
+
 .collage-strip-panel .collage-strip-label {
   margin-top: 0;
 }
@@ -1729,6 +1800,16 @@ body {
 .collage-add-thumb:hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+/* 导出期间整个缩略图条禁用：加图按钮置灰，缩略图不再显示可拖拽 / 可点击的光标 */
+.collage-add-thumb:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.thumb--sortable.is-disabled {
+  cursor: default;
 }
 
 .collage-section-label {
@@ -2010,6 +2091,155 @@ body {
     grid-template-columns: 1fr;
   }
 }
+/* ── 胶片条编辑页（135胶片条）：左预览（上长图、下截取图）右设置与导出；手机从上到下堆叠、不吸顶 ── */
+.strip-editor {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+}
+
+.strip-preview-panel__crop-head {
+  margin-top: 14px;
+}
+
+/* 拼接长图预览：固定片高 + 横向滚动，每一格一个小画布，格与格以黑片基相接 */
+.strip-preview__scroll {
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 6px;
+  background: var(--bg);
+  border-radius: 10px;
+  scrollbar-width: thin;
+}
+
+.strip-cell {
+  position: relative;
+  flex: 0 0 auto;
+  display: block;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: #000;
+  line-height: 0;
+  cursor: pointer;
+}
+
+.strip-cell canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 高亮描边画在画布之上（只是界面层，不进导出）：选中格描边、悬停格淡描边 */
+.strip-cell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid transparent;
+  pointer-events: none;
+}
+
+.strip-cell:hover::after {
+  border-color: rgb(232 176 75 / 0.55);
+}
+
+.strip-cell.is-selected {
+  z-index: 1;
+}
+
+.strip-cell.is-selected::after {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.6);
+}
+
+.strip-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.strip-cell:disabled {
+  cursor: default;
+}
+
+.strip-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.strip-check input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.strip-check:has(input:disabled) {
+  cursor: not-allowed;
+}
+
+.strip-check__note {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* 两种导出各占一行：左边名称与预计尺寸，右边按钮 */
+.strip-export-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.strip-export-row__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.strip-export-row__info strong {
+  font-size: 13px;
+}
+
+/* 批量截取图：张数与落盘方式说明（与导出尺寸同款小字） */
+.strip-export-row__count {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 宫格拼图 / 长拼图的预览首帧遮罩盖住舞台框 */
+.collage-stage-frame {
+  position: relative;
+}
+
+/* 两个预览区的首帧遮罩盖住各自的框 */
+.strip-preview-frame {
+  position: relative;
+}
+
+/* 照片顺序面板：页内加图的导入遮罩盖在它上面 */
+.strip-thumb-panel {
+  position: relative;
+}
+
+@media (max-width: 860px) {
+  .strip-editor {
+    grid-template-columns: 1fr;
+  }
+
+  .strip-check input[type='checkbox'] {
+    width: 18px;
+    height: 18px;
+  }
+}
+
 /* ── 观片台 ── */
 .lighttable {
   position: fixed;
@@ -2316,6 +2546,8 @@ body {
 
 /* 托盘 */
 .lt-tray {
+  /* 定位供导入中的加载遮罩使用 */
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2846,6 +3078,8 @@ body {
 }
 
 .lt-share {
+  /* 定位供生成分享图 / 分享 / 复制 / 保存期间的加载遮罩使用 */
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2870,6 +3104,8 @@ body {
 }
 
 .lt-share__preview {
+  /* 定位供「正在生成图片…」的加载遮罩使用 */
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;

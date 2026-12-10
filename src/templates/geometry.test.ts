@@ -3,6 +3,7 @@ import {
   COLOR_WALK,
   FILM_135,
   FILM_135_NORMAL,
+  FILM_135_STRIP,
   GALLERY_TEMPLATES,
   SQUARE_LINE,
   SQUARE_LINE_MAX,
@@ -529,9 +530,35 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
     expect(COLOR_WALK.poster).toEqual({ w: 1000, h: 1400 })
     expect(COLOR_WALK.perf).toBeUndefined()
     // 输出画幅动态变化；frame/poster 的 1400 仅作入口卡片占位，不参与成品比例
-    expect(GALLERY_TEMPLATES).toHaveLength(9)
+    // 画廊 10 项：8 种逐张边框 + 胶片条（135胶片条）+ ColorWalk
+    expect(GALLERY_TEMPLATES).toHaveLength(10)
     expect(GALLERY_TEMPLATES).toContain(COLOR_WALK)
     expect(TEMPLATES).not.toContain(COLOR_WALK)
+  })
+
+  it('135胶片条：画廊登记在「XPan 黑边」之后，不进逐张边框清单；几何口径 38 帧距 × 35 片宽、36×24 画幅、完整 8 孔', () => {
+    expect(getTemplate('film-135-strip')).toBe(FILM_135_STRIP)
+    expect(FILM_135_STRIP.strip).toBe(true)
+    expect(FILM_135_STRIP.name).toBe('135胶片条')
+    expect(FILM_135_STRIP.shortName).toBe('135胶片条')
+    // 逐张边框清单仍是 8 项：胶片条走独立编辑页，不进「本图边框」下拉
+    expect(TEMPLATES).toHaveLength(8)
+    expect(TEMPLATES).not.toContain(FILM_135_STRIP)
+    expect(GALLERY_TEMPLATES.indexOf(FILM_135_STRIP)).toBe(GALLERY_TEMPLATES.indexOf(XPAN_NORMAL) + 1)
+    // frame 为单帧占位：宽 = 帧距 38（画幅 36 + 黑缝 2）、高 = 片宽 35
+    expect(FILM_135_STRIP.frame).toEqual({ w: 38, h: 35 })
+    expect(FILM_135_STRIP.imageArea).toEqual({ w: 36, h: 24 })
+    expect(FILM_135_STRIP.perf).toEqual({
+      w: 1.98,
+      h: 2.79,
+      pitch: 4.75,
+      arcRise: 0.4,
+      edgeMargin: 2.0,
+      count: 8,
+    })
+    expect(FILM_135_STRIP.baseFill).toBe('#000')
+    // 画幅之间的黑缝 = 帧距 − 画幅宽，与 135 黑边模板的 38mm 整框口径一致
+    expect(FILM_135_STRIP.frame.w - FILM_135_STRIP.imageArea!.w).toBe(FILM_135_NORMAL.frame.w - FILM_135_NORMAL.imageArea!.w)
   })
 
   it('胶片类模板命名：格式×风格两轴、简洁无歧义（id 不变，导出文件名稳定）', () => {

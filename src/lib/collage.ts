@@ -31,6 +31,14 @@ export interface CellTransform {
 
 export const DEFAULT_TRANSFORM: CellTransform = { zoom: 1, panX: 0, panY: 0 }
 
+/**
+ * 一批图片 id 在列表里的序号（1 起，按传入顺序；不在列表里的 id 跳过）：
+ * 拼图 / 长拼图舞台解码失败时，提示「第几张」用
+ */
+export function itemPositions(items: ReadonlyArray<{ id: string }>, ids: ReadonlyArray<string>): number[] {
+  return ids.map((id) => items.findIndex((it) => it.id === id) + 1).filter((n) => n > 0)
+}
+
 /** 主流拼图画布宽高比预设（参考醒图 / 美图秀秀 / Ins / 小红书） */
 export interface AspectPreset {
   id: string

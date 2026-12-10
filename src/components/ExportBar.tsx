@@ -17,6 +17,7 @@ import {
 import { DEFAULT_JPEG_QUALITY, MIN_JPEG_QUALITY } from '../lib/render'
 import { isMobileUi, isNativeApp } from '../lib/platform'
 import { useSelectedItem, useStore } from '../store/useStore'
+import { LoadingOverlay } from './LoadingOverlay'
 
 export function ExportBar() {
   const items = useStore((s) => s.items)
@@ -176,6 +177,9 @@ export function ExportBar() {
       </button>
       {notice && <span className="export-bar__notice">{notice}</span>}
       {error && <span className="export-bar__error">{error}</span>}
+      {/* 导出是耗时操作：整页盖遮罩并拦截操作（控件原本就按 busy 禁用；批量导出带现有进度） */}
+      {singleBusy && <LoadingOverlay page label="正在导出当前图片…" />}
+      {exporting && <LoadingOverlay page label={`正在导出 ${exporting.done} / ${exporting.total} 张…`} />}
     </div>
   )
 }

@@ -6,6 +6,7 @@ import {
   computeSlotRects,
   DEFAULT_LONG_STITCH_SETTINGS,
   getLayoutsForCount,
+  itemPositions,
   MAX_COLLAGE_CANVAS_EDGE,
   type CollageSlot,
 } from './collage'
@@ -119,5 +120,15 @@ describe('computeLongStitchLayout 长拼图（横图拼竖屏）', () => {
     })
     expect(Math.max(canvasW, canvasH)).toBeLessThanOrEqual(MAX_COLLAGE_CANVAS_EDGE + 2)
     expect(collageCanvasSize(9 / 16, 6000).h).toBeLessThanOrEqual(MAX_COLLAGE_CANVAS_EDGE)
+  })
+})
+
+describe('itemPositions 预览解码失败提示用的图片序号', () => {
+  it('按 id 给出列表里 1 起的序号并保持传入顺序；不在列表里的 id 跳过', () => {
+    const items = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+    expect(itemPositions(items, ['c', 'a'])).toEqual([3, 1])
+    expect(itemPositions(items, ['b', 'zzz', 'b'])).toEqual([2, 2])
+    expect(itemPositions(items, ['zzz'])).toEqual([])
+    expect(itemPositions([], ['a'])).toEqual([])
   })
 })

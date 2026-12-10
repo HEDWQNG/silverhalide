@@ -7,6 +7,8 @@
  * 5) 返回入口 / 继续编辑 / 新一批替换确认
  * 6) 相机相框：EXIF 默认值与机型自动匹配、预览比例随「保留原图区块」/方向变化、模糊/机型/文字改动后重绘、
  *    导出尺寸、应用至其他图片只同步机型与版式、入口往返保留设置、从卡片发起新一批
+ * 7) 胶片条（135胶片条）：卡片喂 2 张留在入口并提示至少 3 张、喂 3 张进入胶片条编辑页
+ *    （长图预览逐帧画出、截取图只有中间画幅响应点击、两个导出按钮可用）、返回入口可「继续胶片条」
  * 用法：node scripts/smoke.mjs [devServerBase] [debugPort]（默认 http://localhost:5173/、自动分配端口）
  */
 import { spawn } from 'node:child_process'
@@ -343,17 +345,24 @@ const entry = await evalJS(`(async () => {
         ratio: c.querySelector('.tpl-card__ratio').textContent,
       }
     }),
-    // 逐个取回示例图字节：入口页只应加载网页用尺寸的图（全尺寸原图会拖慢首屏、超出部分手机的解码上限）
-    bytes: await Promise.all(samples().map((i) => fetch(i.src).then((r) => r.arrayBuffer()).then((b) => b.byteLength))),
+    // 逐个取回示例图字节：入口页只应加载网页用尺寸的图（全尺寸原图会拖慢首屏、超出部分手机的解码上限）。
+    // 按 cards（GALLERY_TEMPLATES 顺序）对齐，避免与两列瀑布流的 DOM 顺序混淆
+    bytes: await Promise.all(
+      cards.map((c) => {
+        const s = c.querySelector('.tpl-card__sample')
+        return s ? fetch(s.getAttribute('src')).then((r) => r.arrayBuffer()).then((b) => b.byteLength) : 0
+      }),
+    ),
     fileInputs: document.querySelectorAll('input[type=file]').length,
     noEditor: !document.querySelector('.editor') && !document.querySelector('.thumb-strip') && !document.querySelector('.export-bar'),
     noPickers: !document.querySelector('.header select') && !document.querySelector('.header .orientation-picker'),
   }
 })()`)
-if (entry.count !== 9) fail(`入口页应有 9 张边框卡片（编辑页可切换的 8 种边框 + Color Walk），实际 ${entry.count}`)
+if (entry.count !== 10) fail(`入口页应有 10 张边框卡片（编辑页可切换的 8 种边框 + 胶片条 + Color Walk），实际 ${entry.count}`)
 if (!entry.roles.every((r) => r === 'button')) fail(`边框卡片应为可点击按钮角色，实际 ${JSON.stringify(entry.roles)}`)
 if (!entry.focusable) fail('边框卡片应可键盘聚焦（Tab 进入后 Enter/空格选图）')
-// 顺序与 GALLERY_TEMPLATES 一致：8 种编辑页边框在前，ColorWalk 海报殿后；下标与 entry.cards 对齐
+// 顺序与 GALLERY_TEMPLATES 一致：8 种编辑页边框在前（胶片条「135胶片条」插在 XPan 黑边之后），ColorWalk 海报殿后；
+// 下标与 entry.cards 对齐。没登记 file 的卡片 = 暂无示例成品图，舞台留空占位（卡片数与样图数分开断言）
 const EXPECT_ENTRY = [
   { name: '135 全孔', ratio: '21:20', frame: 36.75 / 35, file: 'sample2_film-135.jpg' },
   { name: 'XPan 全孔', ratio: '13:7', frame: 65 / 35, file: 'sample1_xpan.jpg' },
@@ -361,6 +370,9 @@ const EXPECT_ENTRY = [
   { name: '65:24 全孔', ratio: '65:24', frame: 65 / 24, file: 'sample7_xpan-65-24.jpg' },
   { name: '135 黑边', ratio: '3:2', frame: 38 / 26, file: 'sample3_film-135-normal.jpg' },
   { name: 'XPan 黑边', ratio: '65:24', frame: 67 / 26, file: 'sample4_xpan-normal.jpg' },
+  // 135胶片条：独立编辑页，输出比例随张数与两侧保留宽度变化；
+  // 示例成品图 = 用户提供的 8413×5880 原图，按用户要求原样使用（不缩放、不覆盖）
+  { name: '135胶片条', ratio: '动态比例', frame: 8413 / 5880, file: 'sample-film-135-strip.jpg', maxWidth: 8413, maxBytes: 3100 * 1024 },
   // 大师边框1样例 = 用户提供的成品图静态直出（1080×1119，登记于 src/assets/samples，不过渲染管线）
   { name: '大师边框1', ratio: '1:1', frame: 1080 / 1119, file: 'sample5_square-line.jpg' },
   // 大师边框2样例 = 用户提供的成品图静态直出（1176×1080，无黑线）
@@ -406,19 +418,21 @@ if (registeredSamples.length !== EXPECT_ENTRY.filter((e) => e.file).length) {
   fail(`入口页应有 ${EXPECT_ENTRY.filter((e) => e.file).length} 张示例图，实际 ${registeredSamples.length} 张`)
 }
 const entryTotal = entry.bytes.reduce((a, b) => a + b, 0)
-// 胶片样例（长边 ≤1440）单张 ≤600KB；Color Walk 用户成品样图 3000×4200 放宽到 900KB
-const maxSampleBytes = EXPECT_ENTRY.filter((e) => e.file).map((e) => e.maxBytes ?? 600 * 1024)
-entry.bytes.forEach((b, i) => {
-  if (b > maxSampleBytes[i]) {
-    fail(`「${EXPECT_ENTRY.filter((e) => e.file)[i].name}」示例图 ${Math.round(b / 1024)}KB 超过上限 ${Math.round(maxSampleBytes[i] / 1024)}KB`)
+// 胶片样例（长边 ≤1440）单张 ≤600KB；Color Walk 用户成品样图 3000×4200 放宽到 900KB；
+// 135胶片条按用户要求原样使用 8413×5880 原图，放宽到 3100KB
+EXPECT_ENTRY.forEach((want, i) => {
+  if (!want.file) return
+  const cap = want.maxBytes ?? 600 * 1024
+  if (entry.bytes[i] > cap) {
+    fail(`「${want.name}」示例图 ${Math.round(entry.bytes[i] / 1024)}KB 超过上限 ${Math.round(cap / 1024)}KB`)
   }
 })
-// 7 张胶片/方形 + 相机相框网页用样例约 2.1MB + Color Walk 成品样图约 0.8MB：上限 3MB
-if (entryTotal > 3000 * 1024) fail(`入口页示例图合计 ${(entryTotal / 1024).toFixed(0)}KB，超过 3MB`)
+// 胶片/方形 + 相机相框网页用样例约 2MB + Color Walk 成品样图约 0.45MB + 135胶片条原图约 2.9MB：上限 5.2MB
+if (entryTotal > 5200 * 1024) fail(`入口页示例图合计 ${(entryTotal / 1024).toFixed(0)}KB，超过 5.2MB`)
 if (entry.fileInputs !== 1) fail(`入口页应只有一个（画廊共用的）文件选择框，实际 ${entry.fileInputs} 个`)
 if (!entry.noEditor) fail('入口页不应出现编辑页控件（裁剪/预览/缩略图/导出栏）')
 if (!entry.noPickers) fail('入口页顶部不应出现边框/方向选择器')
-console.log(`✓ 入口页：${entry.count} 张边框卡片（9 张成品样图，合计 ${(entryTotal / 1024).toFixed(0)}KB），无编辑页控件`)
+console.log(`✓ 入口页：${entry.count} 张边框卡片（${registeredSamples.length} 张成品样图，合计 ${(entryTotal / 1024).toFixed(0)}KB），无编辑页控件`)
 
 // 1e) 入口页手机布局（320 / 360 / 390px）：两列瀑布流；卡片高度随示例图比例自适应、逐列错落，
 //     竖版成品样图（相机相框 3:4、Color Walk 5:7）的卡片更高；卡片内文字不得横向溢出
@@ -1324,8 +1338,8 @@ const roundTrip = await evalJS(`(async () => {
 })()`)
 if (!roundTrip.left.onEntry) fail('点击「返回入口」后应回到入口页')
 if (!roundTrip.left.note.includes('3 张图片')) fail(`入口页应提示正在编辑的图片数，实际「${roundTrip.left.note}」`)
-// 9 张卡片都有示例成品图，且都已解码
-if (roundTrip.left.samples !== 9) fail(`返回入口后 9 张卡片的示例图都应正常显示，实际 ${roundTrip.left.samples} 张`)
+// 10 张卡片都已登记样图，返回入口后都应正常解码显示
+if (roundTrip.left.samples !== 10) fail(`返回入口后 10 张已登记样图的卡片示例图都应正常显示，实际 ${roundTrip.left.samples} 张`)
 if (!roundTrip.resumed.onEditor) fail('点击「继续编辑」后应回到编辑页')
 if (roundTrip.resumed.thumbs !== 3) fail(`继续编辑应保留原批次的 3 张图片，实际 ${roundTrip.resumed.thumbs} 张`)
 if (roundTrip.resumed.secondValue !== 'film-135-normal') {
@@ -1864,7 +1878,7 @@ if (camB.preview.w !== 1200 || camB.preview.h !== 900 || camB.dims !== '当前�
 }
 if (camB.err) fail(`第二张不应有预览错误: ${camB.err}`)
 // 入口往返不回归
-if (!camera.left.onEntry || camera.left.cards !== 9) fail(`返回入口应回到入口页（9 张卡片），实际 ${JSON.stringify(camera.left)}`)
+if (!camera.left.onEntry || camera.left.cards !== 10) fail(`返回入口应回到入口页（10 张卡片），实际 ${JSON.stringify(camera.left)}`)
 if (!camera.left.note.includes('4 张图片')) fail(`入口页应提示正在编辑的图片数，实际「${camera.left.note}」`)
 const camResume = camera.resumed
 if (!camResume.ok || !camResume.onEditor || camResume.thumbs !== 4) fail(`继续编辑应回到编辑页并保留 4 张图片，实际 ${JSON.stringify(camera.resumed)}`)
@@ -1899,6 +1913,109 @@ console.log(
     `模糊 0/100、三机型、改名改参数均重绘；应用至其他图片：第二张机型 ${camB.model} / 模糊 ${camB.blur}、相机名「${camB.name}」保留自身；` +
     `入口往返保留手改设置；从卡片发起新一批默认 camera-frame（${camCard.preview.w}x${camCard.preview.h}）；` +
     `理光 EXIF（Make 为公司全称）→ ${camGr.model} /「${camGr.name}」`,
+)
+
+// 11b) 胶片条（135胶片条）：卡片喂 2 张留在入口并提示「至少需要选择 3 张图片」；喂 3 张进入胶片条编辑页，
+//      长图预览逐帧画出且首帧遮罩撤掉、截取图只有中间画幅响应点击（两侧露边不响应）、三个导出按钮可用
+//      （拼接长图 / 截取图 / 批量截取图）；返回入口后页头可「继续胶片条」
+const strip = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const poll = async (fn, timeout = 8000) => {
+    const t0 = performance.now()
+    while (performance.now() - t0 < timeout) {
+      const v = fn()
+      if (v) return v
+      await wait(50)
+    }
+    return null
+  }
+  const q = (s) => document.querySelector(s)
+  const qa = (s) => [...document.querySelectorAll(s)]
+  // 上一段留在逐张编辑页：先返回入口
+  q('.header button').click()
+  await poll(() => q('.tpl-grid'))
+  const input = q('.tpl-grid input[type=file]')
+  input.click = () => {} // 无头环境拦截文件选择框
+  const mkFile = async (name, color) => {
+    const c = document.createElement('canvas')
+    c.width = 640; c.height = 480
+    const x = c.getContext('2d')
+    x.fillStyle = color; x.fillRect(0, 0, 640, 480)
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+    return new File([blob], name, { type: 'image/png' })
+  }
+  // 按卡片名点选：两列瀑布流下 DOM 顺序是列优先，下标不再对应视觉顺序
+  const feed = async (files) => {
+    qa('.tpl-card').find((c) => c.querySelector('.tpl-card__name').textContent === '135胶片条').click()
+    const dt = new DataTransfer()
+    for (const f of files) dt.items.add(f)
+    input.files = dt.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  // 喂 2 张：张数校验拦在入口，store 写提示
+  await feed([await mkFile('strip-a.png', '#c23a3a'), await mkFile('strip-b.png', '#3a6cc2')])
+  await wait(600)
+  const tooFew = {
+    onEntry: !!q('.tpl-grid') && !q('.strip-page'),
+    notice: qa('.entry__error').map((n) => n.textContent).join('|'),
+  }
+  // 喂 3 张：进入胶片条编辑页，等两个预览的首帧遮罩都撤掉
+  await feed([await mkFile('strip-1.png', '#c23a3a'), await mkFile('strip-2.png', '#3a6cc2'), await mkFile('strip-3.png', '#3ac2a0')])
+  await poll(() => q('.strip-page'), 10000)
+  await poll(() => q('.strip-page') && !q('.loading-overlay'), 15000)
+  const entered = {
+    onStrip: !!q('.strip-page') && !q('.tpl-grid'),
+    title: q('.strip-page .header__title')?.textContent ?? '',
+    thumbs: qa('.strip-page .thumb').length,
+    cells: qa('.strip-cell').length,
+    selectedCells: qa('.strip-cell.is-selected').length,
+    overlays: qa('.loading-overlay').length,
+    buttons: qa('.strip-export-row button').map((b) => ({ text: b.textContent, disabled: b.disabled })),
+    dims: qa('.strip-page .export-bar__dims').map((n) => n.textContent),
+    hitSlots: qa('.strip-page .collage-slot-hit').length,
+  }
+  // 返回入口：页头提示张数并可「继续胶片条」
+  q('.strip-page .header button').click()
+  await poll(() => q('.tpl-grid'))
+  const left = {
+    onEntry: !!q('.tpl-grid') && !q('.strip-page'),
+    note: qa('.header__note').map((n) => n.textContent).find((t) => t.includes('胶片条')) ?? '',
+    resume: qa('.header button').map((b) => b.textContent).includes('继续胶片条'),
+  }
+  return { tooFew, entered, left }
+})()`)
+if (!strip.tooFew.onEntry) fail('胶片条卡片喂 2 张应留在入口页')
+if (!strip.tooFew.notice.includes('至少需要选择 3 张图片')) {
+  fail(`胶片条卡片喂 2 张应提示「至少需要选择 3 张图片」，实际「${strip.tooFew.notice}」`)
+}
+if (!strip.entered.onStrip) fail('胶片条卡片喂 3 张应进入胶片条编辑页')
+if (!strip.entered.title.includes('胶片条：3 张')) fail(`胶片条页头应标 3 张，实际「${strip.entered.title}」`)
+if (strip.entered.thumbs !== 3) fail(`胶片条缩略图条应有 3 张，实际 ${strip.entered.thumbs} 张`)
+if (strip.entered.cells !== 3) fail(`拼接长图预览应有 3 格，实际 ${strip.entered.cells} 格`)
+if (strip.entered.selectedCells !== 1) fail(`长图预览应有且只有 1 格选中高亮，实际 ${strip.entered.selectedCells} 格`)
+if (strip.entered.overlays !== 0) fail(`两个预览首帧画出后不应残留加载遮罩，实际 ${strip.entered.overlays} 个`)
+if (strip.entered.buttons.length !== 3) fail(`胶片条导出条应有 3 个按钮，实际 ${strip.entered.buttons.length} 个`)
+if (strip.entered.buttons[0]?.text !== '导出拼接长图' || strip.entered.buttons[0].disabled) {
+  fail(`「导出拼接长图」按钮应可用，实际 ${JSON.stringify(strip.entered.buttons[0])}`)
+}
+if (strip.entered.buttons[1]?.text !== '导出截取图' || strip.entered.buttons[1].disabled) {
+  fail(`「导出截取图」按钮应可用，实际 ${JSON.stringify(strip.entered.buttons[1])}`)
+}
+if (strip.entered.buttons[2]?.text !== '批量导出截取图' || strip.entered.buttons[2].disabled) {
+  fail(`「批量导出截取图」按钮应可用，实际 ${JSON.stringify(strip.entered.buttons[2])}`)
+}
+if (strip.entered.dims.length !== 2 || strip.entered.dims.some((d) => !d.includes('×'))) {
+  fail(`两种导出的预计尺寸都应显示，实际 ${JSON.stringify(strip.entered.dims)}`)
+}
+if (strip.entered.hitSlots !== 1) {
+  fail(`截取图预览应只有中间画幅响应点击（两侧露边不响应），实际命中框 ${strip.entered.hitSlots} 个`)
+}
+if (!strip.left.onEntry) fail('胶片条页点「返回入口」应回到入口页')
+if (!strip.left.note.includes('胶片条：3 张图片')) fail(`入口页头应提示胶片条张数，实际「${strip.left.note}」`)
+if (!strip.left.resume) fail('入口页头应有「继续胶片条」按钮')
+console.log(
+  `✓ 胶片条：喂 2 张留在入口（提示「${strip.tooFew.notice}」）；喂 3 张进入胶片条页（页头「${strip.entered.title}」、` +
+    `长图 3 格且 1 格选中、命中框只有中间画幅、预计尺寸 ${strip.entered.dims.join(' / ')}），三个导出按钮可用；返回入口可「继续胶片条」`,
 )
 
 // 12) 移动端：入口文案不再提拖拽（触屏没有拖放场景），导出栏隐藏「批量方式」下拉框、固定逐张

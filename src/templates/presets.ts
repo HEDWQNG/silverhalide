@@ -97,6 +97,26 @@ export const XPAN_NORMAL: FilmTemplate = {
   orientation: 'landscape',
 }
 
+/**
+ * 135胶片条（原名「135 黑边全齿孔」）：至少 3 张图排成一条 35mm 胶片条，黑色片基 + 上下两排完整齿孔，无边字。
+ * 几何口径：片宽 35mm、帧距 38mm（frame.w，即整框宽）、画幅 36×24mm 垂直居中（黑缝 2mm）、
+ * 完整 KS-1866 孔（距片边 2.0mm、不外裁）、每帧 8 孔且孔排居中于画幅——8 × 4.75 = 38 = 帧距，
+ * 整条胶片上的孔连续等距。frame 仅是单帧占位，实际输出随张数与两侧保留宽度变化。
+ * 由独立编辑页（FilmStripPage）渲染：既能导出整条拼接长图，又能导出当前选中图的截取图（两侧露出相邻图）。
+ */
+export const FILM_135_STRIP: FilmTemplate = {
+  id: 'film-135-strip',
+  name: '135胶片条',
+  shortName: '135胶片条',
+  frame: { w: 38, h: 35 },
+  imageArea: { w: 36, h: 24 },
+  perf: { ...KS_1866, count: 8 },
+  holeFill: '#ffffff',
+  baseFill: '#000',
+  orientation: 'landscape',
+  strip: true,
+}
+
 /** 方形滑块上限（占画布边长百分比）：UI 滑块范围与 store 钳制共用 */
 export const SQUARE_MARGIN_MAX = 20
 export const SQUARE_LINE_MAX = 2
@@ -184,8 +204,22 @@ export const TEMPLATES: FilmTemplate[] = [
   CAMERA_FRAME,
 ]
 
-/** 入口画廊展示的全部模板（胶片类 + ColorWalk 海报） */
-export const GALLERY_TEMPLATES: FilmTemplate[] = [...TEMPLATES, COLOR_WALK]
+/**
+ * 入口画廊展示的全部模板：8 种逐张边框 + 胶片条（135胶片条，独立编辑页，
+ * 排在「XPan 黑边」之后）+ ColorWalk 海报。胶片条与 ColorWalk 只在画廊登记，不进 TEMPLATES。
+ */
+export const GALLERY_TEMPLATES: FilmTemplate[] = [
+  FILM_135,
+  XPAN,
+  XPAN_65_24,
+  FILM_135_NORMAL,
+  XPAN_NORMAL,
+  FILM_135_STRIP,
+  SQUARE_LINE,
+  SQUARE_PLAIN,
+  CAMERA_FRAME,
+  COLOR_WALK,
+]
 
 export function getTemplate(id: string): FilmTemplate {
   const t = GALLERY_TEMPLATES.find((t) => t.id === id)

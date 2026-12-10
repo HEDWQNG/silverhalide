@@ -5,6 +5,7 @@ import { ColorWalkPage } from './components/ColorWalkPage'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { EditorPage } from './components/EditorPage'
 import { EntryPage } from './components/EntryPage'
+import { FilmStripPage } from './components/FilmStripPage'
 import { IosInstallBanner } from './components/IosInstallBanner'
 import { LighttablePage } from './components/LighttablePage'
 import { LongStitchPage } from './components/LongStitchPage'
@@ -12,13 +13,17 @@ import { ModeTabs, type WorkspaceTab } from './components/ModeTabs'
 import { preloadCameraImages } from './lib/cameraFrame'
 import { prepareColorWalkMedia } from './lib/colorWalkMedia'
 import { markConfirmSkipped, shouldSkipConfirm } from './lib/confirmPreference'
+import { MIN_STRIP_PHOTOS } from './lib/filmStrip'
 import { isNativeApp } from './lib/platform'
 import { isLargeScreen, useLargeScreen } from './lib/useLargeScreen'
 import { useColorWalkStore } from './store/colorWalk'
+import { useFilmStripStore } from './store/filmStrip'
 import { useStore } from './store/useStore'
 
 /** 入口页「导入替换正在编辑的图片」确认框的跳过偏好 key */
 const REPLACE_CONFIRM_KEY = 'replace-batch'
+/** 入口页「导入替换当前胶片条」确认框的跳过偏好 key（与逐张编辑的偏好互不影响） */
+const STRIP_REPLACE_CONFIRM_KEY = 'replace-strip'
 
 interface PendingConfirm {
   message: string
@@ -27,9 +32,9 @@ interface PendingConfirm {
 }
 
 export default function App() {
-  const [view, setView] = useState<'entry' | 'editor' | 'colorwalk' | 'collage-hub' | 'collage' | 'stitch' | 'lighttable'>(
-    'entry',
-  )
+  const [view, setView] = useState<
+    'entry' | 'editor' | 'colorwalk' | 'filmstrip' | 'collage-hub' | 'collage' | 'stitch' | 'lighttable'
+  >('entry')
   // ColorWalk 导入失败时在入口页展示（不弹窗打断）
   const [entryError, setEntryError] = useState('')
   // 自定义确认框：等待用户选择后 resolve 对应的 Promise
@@ -38,8 +43,12 @@ export default function App() {
   // 返回键监听只注册一次，用 ref 读取当前页面避免闭包快照
   const viewRef = useRef(view)
   viewRef.current = view
+  // 逐张边框的导入没有任何 store 忙状态：只记一个界面用的「导入中」，入口对应卡片据此盖加载遮罩
+  const [batchImporting, setBatchImporting] = useState(false)
   // 观片台自己消化的最上层浮层（关闭菜单 / 对话框），返回 true 时返回键不再切换页面
   const lighttableBackRef = useRef<(() => boolean) | null>(null)
+  // 胶片条导出中消化返回键（规则：导出期间「返回入口」禁用）
+  const stripBackRef = useRef<(() => boolean) | null>(null)
   // 观片台入口门控：宽高都 ≥ 600 才显示第三个 Tab
   const large = useLargeScreen()
 
@@ -72,6 +81,16 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [])
 
+  // 胶片条的入口提示只在其产生的那一步有意义：清理点与 entryError 对齐
+  // （回到入口 / 继续编辑 / 切 Tab / 发起任意一种新导入时都清）
+  const clearStripNotice = () => useFilmStripStore.getState().setNotice('')
+
+  // 回到入口页
+  const backToEntry = () => {
+    clearStripNotice()
+    setView('entry')
+  }
+
   // 安卓返回键：编辑页/ColorWalk 回到入口页，入口页最小化（不直接退出）
   useEffect(() => {
     if (!isNativeApp()) return
@@ -80,10 +99,11 @@ export default function App() {
     void import('@capacitor/app')
       .then(({ App: CapApp }) =>
         CapApp.addListener('backButton', () => {
-          // 观片台先让页面关掉最上层浮层；返回 true 表示已消化，不切换页面
+          // 观片台先让页面关掉最上层浮层；胶片条导出中不离开；返回 true 表示已消化，不切换页面
           if (viewRef.current === 'lighttable' && lighttableBackRef.current?.()) return
+          if (viewRef.current === 'filmstrip' && stripBackRef.current?.()) return
           if (viewRef.current === 'entry') void CapApp.minimizeApp()
-          else setView('entry')
+          else backToEntry()
         }),
       )
       .then((handle) => {
@@ -119,6 +139,7 @@ export default function App() {
   // 入口页选定边框并发起一批新图片；成功导入后才进入编辑页
   const startBatch = async (templateId: string, files: File[]) => {
     setEntryError('')
+    clearStripNotice()
     // 新一批会替换正在编辑的图片，裁剪调整无法恢复：先确认（可勾选「以后不再提示」）
     const count = useStore.getState().items.length
     if (
@@ -130,10 +151,34 @@ export default function App() {
     ) {
       return
     }
-    if (await useStore.getState().startBatch(templateId, files)) {
-      // 导入期间用户可能已进入 ColorWalk：不要覆盖当前页面
-      if (viewRef.current === 'entry') setView('editor')
+    // 导入是耗时操作：成功、失败、一张都没导进来都撤加载态
+    setBatchImporting(true)
+    try {
+      if (await useStore.getState().startBatch(templateId, files)) {
+        // 导入期间用户可能已进入 ColorWalk：不要覆盖当前页面
+        if (viewRef.current === 'entry') setView('editor')
+      }
+    } finally {
+      setBatchImporting(false)
     }
+  }
+
+  // 入口页选定「135胶片条」：至少 3 张才发起；可用图片不足 3 张（含无法解码的 HEIC）时
+  // store 写提示、留在入口页；成功导入后才进入胶片条编辑页
+  const startStrip = async (files: File[]) => {
+    const { items, loading } = useFilmStripStore.getState()
+    if (loading) return
+    // 已有胶片条：新一批会连同排序与取景一并替换，先确认（不足 3 张的提示由 store 给，不先弹确认）
+    if (files.length >= MIN_STRIP_PHOTOS && items.length > 0) {
+      const ok = await askConfirm(
+        `导入新图片将替换当前胶片条的 ${items.length} 张图片（含排序与取景），是否继续？`,
+        STRIP_REPLACE_CONFIRM_KEY,
+      )
+      if (!ok) return
+    }
+    const result = await useFilmStripStore.getState().loadBatch(files)
+    // 导入期间用户可能已进入其他页面：只从入口页进入
+    if (result.ok && viewRef.current === 'entry') setView('filmstrip')
   }
 
   // ColorWalk：单张照片，读取尺寸/EXIF 并自动取色后才进入编辑页
@@ -148,6 +193,7 @@ export default function App() {
       return
     }
     setEntryError('')
+    clearStripNotice()
     useColorWalkStore.getState().setLoading(true)
     try {
       const { media, palette } = await prepareColorWalkMedia(file)
@@ -162,11 +208,13 @@ export default function App() {
 
   const switchTab = (tab: WorkspaceTab) => {
     setEntryError('')
+    clearStripNotice()
     // 「拼图」Tab 先进入方式选择入口，再选宫格拼图 / 长拼图；观片台直接进入
     setView(tab === 'collage' ? 'collage-hub' : tab)
   }
 
   if (view === 'colorwalk') return <ColorWalkPage onBack={() => setView('entry')} />
+  if (view === 'filmstrip') return <FilmStripPage onBack={backToEntry} backRef={stripBackRef} />
   if (view === 'editor') return <EditorPage onBack={() => setView('entry')} />
   if (view === 'lighttable') {
     return <LighttablePage onSwitchTab={switchTab} backRef={lighttableBackRef} />
@@ -218,15 +266,25 @@ export default function App() {
       <EntryPage
         onStart={startBatch}
         onStartColorWalk={startColorWalk}
+        onStartStrip={startStrip}
         onResume={() => {
           setEntryError('')
+          clearStripNotice()
           setView('editor')
         }}
         onResumeColorWalk={() => {
           setEntryError('')
+          clearStripNotice()
           setView('colorwalk')
         }}
+        onResumeStrip={() => {
+          setEntryError('')
+          // 入口的张数提示不带进编辑页
+          clearStripNotice()
+          setView('filmstrip')
+        }}
         onSwitchTab={switchTab}
+        batchLoading={batchImporting}
         colorWalkError={entryError}
       />
       {pendingConfirm && (
