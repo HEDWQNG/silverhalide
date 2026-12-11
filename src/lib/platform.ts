@@ -1,5 +1,28 @@
 import { Capacitor } from '@capacitor/core'
 
+/** 当前运行的壳：Windows WebView2 / macOS WKWebView / Android Capacitor / 普通浏览器 */
+export type Shell = 'windows' | 'macos' | 'android' | 'browser'
+
+/**
+ * 识别当前运行壳。桌面壳不靠 UA 猜：
+ * - 安卓：Capacitor 原生环境；
+ * - Windows：WebView2 注入的 `window.chrome.webview`，或虚拟主机名 `app.local`；
+ * - macOS：壳的自定义协议 `app:`；
+ * - 其余按浏览器处理（含 iPhone PWA）。
+ */
+export function getShell(): Shell {
+  if (Capacitor.isNativePlatform()) return 'android'
+  if (typeof window === 'undefined') return 'browser'
+  const windowLike = window as unknown as {
+    chrome?: { webview?: unknown }
+    location?: { hostname?: string; protocol?: string }
+  }
+  if (windowLike.chrome?.webview) return 'windows'
+  if (windowLike.location?.hostname === 'app.local') return 'windows'
+  if (windowLike.location?.protocol === 'app:') return 'macos'
+  return 'browser'
+}
+
 /** 是否运行在 Capacitor 原生壳（Android WebView）内；浏览器访问为 false */
 export function isNativeApp(): boolean {
   return Capacitor.isNativePlatform()

@@ -1,6 +1,7 @@
 import { IosInstallBanner } from './IosInstallBanner'
 import { ModeTabs, type WorkspaceTab } from './ModeTabs'
 import { TemplateGallery } from './TemplateGallery'
+import { UpdateEntry } from './UpdateEntry'
 import { isMobileUi } from '../lib/platform'
 import { useColorWalkStore } from '../store/colorWalk'
 import { useFilmStripStore } from '../store/filmStrip'
@@ -79,6 +80,7 @@ export function EntryPage({
               </button>
             </>
           )}
+          <UpdateEntry />
         </div>
       </header>
 

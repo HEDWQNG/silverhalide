@@ -7,7 +7,16 @@
  * 用法：node scripts/build-desktop.mjs [--tools <解压目录>]
  */
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -17,8 +26,11 @@ const ROSLYN = join(TOOLS, 'roslyn', 'tasks', 'net472', 'csc.exe')
 const WV2_MANAGED = join(TOOLS, 'webview2', 'lib', 'net462')
 const WV2_NATIVE = join(TOOLS, 'webview2', 'runtimes', 'win-x64', 'native', 'WebView2Loader.dll')
 
-const SRC_FILES = ['desktop/Program.cs', 'desktop/MainForm.cs'].map((p) => join(ROOT, p))
+const SRC_FILES = ['desktop/Program.cs', 'desktop/MainForm.cs', 'desktop/Updater.cs'].map((p) =>
+  join(ROOT, p),
+)
 const OUT_DIR = join(ROOT, 'desktop', 'out')
+const APP_INFO = join(OUT_DIR, 'AppInfo.g.cs')
 const DIST = join(ROOT, 'dist')
 const ICON = join(ROOT, 'build', 'icon.ico')
 
@@ -37,6 +49,24 @@ assertFile(join(DIST, 'index.html'), '请先执行 npm run build')
 rmSync(OUT_DIR, { recursive: true, force: true })
 mkdirSync(OUT_DIR, { recursive: true })
 
+// 编译期版本常量：宿主 User-Agent 用（本轮不动 exe 版本资源，草案 §1.2）
+const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+writeFileSync(
+  APP_INFO,
+  [
+    '// 由 scripts/build-desktop.mjs 从 package.json.version 生成，请勿手工修改。',
+    'namespace Silverhalide.Desktop',
+    '{',
+    '    internal static class AppInfo',
+    '    {',
+    `        internal const string AppVersion = ${JSON.stringify(version)};`,
+    '    }',
+    '}',
+    '',
+  ].join('\r\n'),
+  'utf8',
+)
+
 const cscArgs = [
   '/nologo',
   '/target:winexe',
@@ -52,7 +82,10 @@ const cscArgs = [
   '/r:System.Core.dll',
   '/r:System.Drawing.dll',
   '/r:System.Windows.Forms.dll',
+  '/r:System.Net.Http.dll',
+  '/r:System.Web.Extensions.dll',
   ...SRC_FILES,
+  APP_INFO,
 ]
 
 // csc 是 .NET Framework 程序，用 powershell 调用可正确传含中文的参数

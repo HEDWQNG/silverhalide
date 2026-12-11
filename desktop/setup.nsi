@@ -104,9 +104,32 @@ Section "主程序" SEC_MAIN
   SetOutPath "$INSTDIR"
   SetOverwrite on
 
-  ; 先关掉可能正在运行的旧实例，避免文件占用
+  ; 先关掉可能正在运行的旧实例，避免文件占用。旧宿主可能不在 $INSTDIR（便携运行），
+  ; 所以无条件执行；便携宿主由本安装器启动后会自行退出，这里直接结束它也避免单实例竞态。
+  ; 注意：不能加 /T——安装器是宿主拉起的子进程，杀进程树会把安装器自己杀掉。
+  ExecWait '"$SYSDIR\taskkill.exe" /F /IM "${APP_EXE}"' $2
+
+  ; taskkill 返回后进程未必已完全退出、文件也未必解锁：目标目录里有旧 exe 时轮询到可写为止
+  ; （最长约 10 秒）。以追加方式打开一次即验证写权限，成功说明旧进程已经放开 exe。
   ${If} ${FileExists} "$INSTDIR\${APP_EXE}"
-    ExecWait '"$SYSDIR\taskkill.exe" /F /IM "${APP_EXE}"' $2
+    StrCpy $R0 0
+    ${Do}
+      ClearErrors
+      FileOpen $R1 "$INSTDIR\${APP_EXE}" a
+      ${IfNot} ${Errors}
+        FileClose $R1
+        ${Break}
+      ${EndIf}
+      ${If} $R0 >= 50
+        ${IfNot} ${Silent}
+          MessageBox MB_OK|MB_ICONSTOP "Silverhalide 仍在运行，无法覆盖文件。$\r$\n请手动退出应用后重新安装。"
+        ${EndIf}
+        SetErrorLevel 2
+        Abort
+      ${EndIf}
+      Sleep 200
+      IntOp $R0 $R0 + 1
+    ${Loop}
   ${EndIf}
 
   File "${OUT_DIR}\${APP_EXE}"
@@ -144,6 +167,32 @@ Section "主程序" SEC_MAIN
   !insertmacro CheckDotNet
   !insertmacro CheckWebView2
 SectionEnd
+
+; ---- 静默更新回调 ----
+; 静默安装成功：拉起新版本（向导模式由完成页的「立即运行」负责，避免重复启动）。
+; 便携运行时 $INSTDIR 里原本没有 exe，安装过程不会 taskkill 旧宿主；宿主在拉起安装器后
+; 约 400ms 自行退出。这里再等 1.5 秒，确保单实例互斥已释放，避免新进程把旧窗口拉到前台
+; 后自己退出、最终留下「应用没了」。
+Function .onInstSuccess
+  ${If} ${Silent}
+    Sleep 1500
+    Exec '"$INSTDIR\${APP_EXE}"'
+  ${EndIf}
+FunctionEnd
+
+; 静默安装失败：拉起安装目录里现有的 exe，不能把用户留在「应用没了」的状态。
+; 同样等 1.5 秒，避免旧宿主尚未退出时单实例互斥把新进程顶掉。
+; 便携运行（$INSTDIR 原本没有 exe）时给一条可操作提示：原 exe 还在用户下载的位置。
+Function .onInstFailed
+  ${If} ${Silent}
+    ${If} ${FileExists} "$INSTDIR\${APP_EXE}"
+      Sleep 1500
+      Exec '"$INSTDIR\${APP_EXE}"'
+    ${Else}
+      MessageBox MB_OK|MB_ICONSTOP "更新未完成，原来的应用没有被改动。$\r$\n请重新运行你原来的 Silverhalide.exe。"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
 
 ; ---- 卸载 ----
 Section "Uninstall"

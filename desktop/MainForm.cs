@@ -23,6 +23,8 @@ namespace Silverhalide.Desktop
 
         private readonly WebView2 _webView;
         private CoreWebView2DownloadOperation _smokeDownload;
+        private CoreWebView2 _core;
+        private Updater _activeUpdater;
 
         internal MainForm()
         {
@@ -116,6 +118,13 @@ namespace Silverhalide.Desktop
 
             await _webView.EnsureCoreWebView2Async(environment);
             CoreWebView2 core = _webView.CoreWebView2;
+            _core = core;
+
+            // 启动时清理 updates 目录里的旧安装包与残留 .part；删不掉就跳过
+            Updater.CleanupUpdatesFolder();
+
+            // JS → C# 消息通道：目前只有更新请求（草案 §4.2）
+            core.WebMessageReceived += OnWebMessageReceived;
 
             core.SetVirtualHostNameToFolderMapping(
                 VirtualHost, DistFolder, CoreWebView2HostResourceAccessKind.Allow);
@@ -137,6 +146,7 @@ namespace Silverhalide.Desktop
             };
             core.NavigationStarting += (s, e) =>
             {
+                if (string.IsNullOrEmpty(e.Uri)) return;
                 if (!IsInternal(e.Uri) && !e.Uri.StartsWith("about:"))
                 {
                     e.Cancel = true;
@@ -163,7 +173,97 @@ namespace Silverhalide.Desktop
             core.Navigate(StartUrl);
         }
 
+        /// <summary>处理页面发来的 JSON 消息：只接受内部源，目前有 update 与 cancel 两种。</summary>
+        private void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            if (!IsInternal(e.Source)) return;
+
+            UpdateRequest request;
+            bool cancel;
+            string error;
+            try
+            {
+                if (!UpdateRequest.TryParse(e.WebMessageAsJson, out request, out cancel, out error))
+                {
+                    if (!string.IsNullOrEmpty(error))
+                    {
+                        PostToPage(Updater.BuildErrorJson("unknown", error));
+                    }
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+                return; // 取不到消息内容时忽略，不影响页面
+            }
+
+            // 前端判下载超时后主动叫停：避免界面已报失败但宿主仍继续下载并安装
+            if (cancel)
+            {
+                if (_activeUpdater != null) _activeUpdater.Cancel();
+                return;
+            }
+
+            if (request == null) return; // 非更新消息
+
+            // 新请求取代仍在进行的旧下载（例如前端 30 秒无进度后重试）
+            if (_activeUpdater != null) _activeUpdater.Cancel();
+            var updater = new Updater(PostToPage, ExitAfterUpdate);
+            _activeUpdater = updater;
+
+            System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    await updater.RunAsync(request);
+                }
+                finally
+                {
+                    PostToUi(() =>
+                    {
+                        if (ReferenceEquals(_activeUpdater, updater)) _activeUpdater = null;
+                    });
+                }
+            });
+        }
+
+        /// <summary>把 JSON 消息回推给页面；从后台线程调用时会切回 UI 线程。</summary>
+        private void PostToPage(string json)
+        {
+            PostToUi(() =>
+            {
+                if (_core == null) return;
+                try { _core.PostWebMessageAsJson(json); }
+                catch (Exception) { /* 页面已卸载 */ }
+            });
+        }
+
+        /// <summary>校验通过、安装器已启动后退出宿主。</summary>
+        private void ExitAfterUpdate()
+        {
+            PostToUi(() =>
+            {
+                Close();
+                Application.Exit();
+            });
+        }
+
+        private void PostToUi(Action action)
+        {
+            if (IsDisposed) return;
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    try { action(); }
+                    catch (Exception) { }
+                }));
+            }
+            catch (InvalidOperationException) { /* 窗口句柄已销毁 */ }
+        }
+
         private static bool IsInternal(string uri) =>
+            !string.IsNullOrEmpty(uri) &&
             uri.StartsWith("https://" + VirtualHost + "/", StringComparison.OrdinalIgnoreCase);
 
         private static void OpenExternal(string uri)
