@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { errorMessageForKind } from './flow'
 import {
-  errorMessageForKind,
   hasWindowsHostBridge,
   parseHostEvent,
   sendCancelToHost,
@@ -101,7 +101,7 @@ describe('parseHostEvent 宿主消息解析', () => {
       kind: 'hash',
       message: '校验不符',
     })
-    const unknown = parseHostEvent({ type: 'error', kind: 'permission' })
+    const unknown = parseHostEvent({ type: 'error', kind: 'cancelled' })
     expect(unknown).toEqual({
       type: 'error',
       kind: 'unknown',

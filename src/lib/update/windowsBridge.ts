@@ -1,4 +1,4 @@
-import { normalizeErrorKind, type UpdateErrorKind } from './flow'
+import { errorMessageForKind, normalizeErrorKind, type UpdateErrorKind } from './flow'
 
 /** 前端 → 宿主：开始下载并安装 */
 export interface UpdateRequest {
@@ -24,20 +24,6 @@ interface WebView2Host {
   postMessage(message: unknown): void
   addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void
   removeEventListener(type: 'message', listener: (event: { data: unknown }) => void): void
-}
-
-const KIND_MESSAGES: Record<UpdateErrorKind, string> = {
-  network: '网络连接失败，更新包下载未完成。',
-  hash: '安装包校验失败，文件可能已损坏。',
-  disk: '写入安装包失败，请检查磁盘空间。',
-  installer: '无法启动安装程序，请打开发布页手动安装。',
-  unknown: '更新失败，请打开发布页手动下载安装。',
-  manual: '无法自动更新，请打开发布页手动下载。',
-}
-
-/** 失败类别的默认人话文案（宿主没给 message 时兜底） */
-export function errorMessageForKind(kind: UpdateErrorKind): string {
-  return KIND_MESSAGES[kind]
 }
 
 function getHostBridge(): WebView2Host | null {

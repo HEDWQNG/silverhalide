@@ -1,5 +1,22 @@
 apply plugin: 'com.android.application'
 
+// 版本号从 package.json 派生：versionName 直接取，versionCode = 主 × 10000 + 次 × 100 + 修订（0.3.3 → 303）。
+// 发版时只改 package.json.version；版本号写错直接让构建失败，而不是产出一个装不上的包。
+def appVersionName = '0.0.0'
+def appVersionCode = 1
+def packageJsonFile = file("$rootDir/../package.json")
+if (packageJsonFile.exists()) {
+    def appVersion = new groovy.json.JsonSlurper().parseText(packageJsonFile.text).version as String
+    try {
+        def parts = appVersion.tokenize('.').collect { it.toInteger() }
+        if (parts.size() != 3) throw new IllegalArgumentException()
+        appVersionCode = parts[0] * 10000 + parts[1] * 100 + parts[2]
+    } catch (Exception e) {
+        throw new GradleException("package.json.version 必须是 x.y.z 三段数字，当前为 ${appVersion}")
+    }
+    appVersionName = appVersion
+}
+
 android {
     namespace "com.silverhalide.app"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +24,8 @@ android {
         applicationId "com.silverhalide.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 8
-        versionName "0.3.3"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +33,24 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // 固定签名：密钥文件与三个密码从环境变量读，仓库里不出现任何密钥材料。
+    // 变量名与 GitHub Secrets 对应（ANDROID_KEYSTORE_BASE64 由 CI 解码成文件，路径写进 ANDROID_KEYSTORE_PATH）。
+    signingConfigs {
+        release {
+            def keystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
+            if (keystorePath) {
+                storeFile file(keystorePath)
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
         }
     }
     // 产物命名与 Windows 安装包保持一致：Silverhalide-<版本>.apk
@@ -41,6 +72,17 @@ tasks.matching { it.name == 'assembleDebug' || it.name == 'assembleRelease' }.co
                 println "删除旧版本 APK：${f.name}"
                 f.delete()
             }
+        }
+    }
+}
+
+// 出 release 包必须带固定签名：缺任一项直接失败，不许退回 debug 签名，也不许产出未签名包
+tasks.matching { it.name == 'assembleRelease' || it.name == 'packageRelease' }.configureEach {
+    doFirst {
+        def missing = ['ANDROID_KEYSTORE_PATH', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']
+            .findAll { !System.getenv(it) }
+        if (missing) {
+            throw new GradleException("缺少固定签名环境变量：${missing.join(', ')}")
         }
     }
 }
