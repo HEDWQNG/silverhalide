@@ -132,13 +132,65 @@ jobs:
             exit 1
           fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/silverhalide-release.jks"
+          if [ ! -s "$RUNNER_TEMP/silverhalide-release.jks" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 解码后是空文件——Secret 里要粘 base64 -w0 之后的 keystore 内容"
+            exit 1
+          fi
+          ls -l "$RUNNER_TEMP/silverhalide-release.jks"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/silverhalide-release.jks" >> "$GITHUB_ENV"
+      # 先把签名材料本身验一遍：密码/别名不对、keystore 不是登记的那把、PKCS12 的私钥口令与库口令不一致，
+      # 都在几秒内报出来——不要让它们在两分钟编译之后以一条加密相关的英文报错收场。
+      - name: 预检固定签名材料
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export LC_ALL=C
+          fail() { echo "::error::$1"; exit 1; }
+          for v in ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            [ -n "${!v:-}" ] || fail "缺少 Secret：$v（固定签名缺一项就会出未签名包，这里直接拦下）"
+          done
+          KEYTOOL="${JAVA_HOME}/bin/keytool"
+          [ -x "$KEYTOOL" ] || fail "找不到 keytool：$KEYTOOL"
+          # 强制英文输出：keytool 的提示会跟随 locale 变中文，日志和解析都跟着不可靠
+          KT=("$KEYTOOL" -J-Duser.language=en -J-Duser.country=US)
+          # 按文件魔数判断密钥库类型（不依赖 keytool 的本地化文案）：feedface=JKS，3082=PKCS12(DER)
+          MAGIC="$(od -An -tx1 -N4 "$ANDROID_KEYSTORE_PATH" | tr -d ' \n')"
+          case "$MAGIC" in
+            feedface) KS_TYPE=JKS ;;
+            3082*)    KS_TYPE=PKCS12 ;;
+            *)        KS_TYPE=UNKNOWN ;;
+          esac
+          if ! "${KT[@]}" -list -v -keystore "$ANDROID_KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > "$RUNNER_TEMP/keytool.txt" 2>&1; then
+            cat "$RUNNER_TEMP/keytool.txt"
+            fail "keytool 打不开这把 keystore：ANDROID_KEYSTORE_PASSWORD 或 ANDROID_KEY_ALIAS 与密钥库不匹配"
+          fi
+          KS_FP="$(sed -n 's/^.*SHA256: *//p' "$RUNNER_TEMP/keytool.txt" | head -n 1 | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')"
+          EXPECTED="$(tr -d '[:space:]:' < android/release-fingerprint.txt | tr '[:lower:]' '[:upper:]')"
+          echo "keystore 类型：$KS_TYPE（magic $MAGIC），别名：$ANDROID_KEY_ALIAS"
+          echo "keystore 证书 SHA-256：${KS_FP:-<读不到>}"
+          echo "仓库登记   SHA-256：$EXPECTED"
+          [ -n "$KS_FP" ] || fail "读不到 keystore 的 SHA256 指纹（keytool 输出见上）"
+          [ "$KS_FP" = "$EXPECTED" ] || fail "Secret 里的 keystore 不是登记指纹对应的那把（期望 $EXPECTED，实际 $KS_FP）"
+          # PKCS12 的私钥口令固定等于库口令（keytool 静默忽略 -keypass），两者填不同值时打包必失败；
+          # 类型未知时同样按「必须相等」处理——Android 这边只有 JKS/PKCS12 两种。
+          if [ "$KS_TYPE" != "JKS" ] && [ "$ANDROID_KEY_PASSWORD" != "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            fail "PKCS12 密钥库的私钥口令等于库口令：ANDROID_KEY_PASSWORD 必须与 ANDROID_KEYSTORE_PASSWORD 填同一个值"
+          fi
+          # JKS 才需要单独验私钥口令（PKCS12 已被上面的相等判断覆盖）
+          if [ "$KS_TYPE" = "JKS" ] && ! "${KT[@]}" -certreq -alias "$ANDROID_KEY_ALIAS" -keystore "$ANDROID_KEYSTORE_PATH" \
+               -storepass "$ANDROID_KEYSTORE_PASSWORD" -keypass "$ANDROID_KEY_PASSWORD" > /dev/null 2>&1; then
+            fail "私钥口令 ANDROID_KEY_PASSWORD 与密钥库不匹配"
+          fi
+          echo "::notice::固定签名材料预检通过（$KS_TYPE，别名 $ANDROID_KEY_ALIAS，指纹 $KS_FP）"
       - name: 出固定签名的 release 包并核对证书指纹
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          fail() { echo "::error::$1"; exit 1; }
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           export ANDROID_HOME="$SDK_DIR"
           export ANDROID_SDK_ROOT="$SDK_DIR"
@@ -148,18 +200,23 @@ jobs:
           node scripts/make-icon.mjs
           npm run android:sync
           chmod +x android/gradlew
-          cd android && ./gradlew assembleRelease --no-daemon
-          mkdir -p ../release
-          cp app/build/outputs/apk/release/*.apk ../release/
+          cd android
+          ./gradlew assembleRelease --no-daemon --stacktrace --console=plain
           cd ..
-          APK="$(ls release/*.apk | head -n 1)"
-          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          mkdir -p release
+          cp android/app/build/outputs/apk/release/*.apk release/ 2>/dev/null || true
+          APK="$(ls release/*.apk 2>/dev/null | head -n 1)"
+          [ -n "$APK" ] || fail "release/ 下没有 APK，assembleRelease 似乎没产出安装包"
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1)"
+          [ -x "$APKSIGNER" ] || fail "找不到 apksigner（$ANDROID_HOME/build-tools）"
           ACTUAL="$("$APKSIGNER" verify --print-certs "$APK" | grep -m1 'SHA-256 digest' | awk '{print $NF}' | tr -d ':' | tr '[:lower:]' '[:upper:]')"
           EXPECTED="$(tr -d '[:space:]:' < android/release-fingerprint.txt | tr '[:lower:]' '[:upper:]')"
-          echo "APK 证书 SHA-256：$ACTUAL"
+          echo "APK：$APK"
+          echo "APK 证书 SHA-256：${ACTUAL:-<读不到>}"
+          echo "仓库登记   SHA-256：$EXPECTED"
+          [ -n "$ACTUAL" ] || fail "apksigner 没能打印出证书指纹（APK 可能未签名）"
           if [ "$ACTUAL" != "$EXPECTED" ]; then
-            echo "::error::证书指纹与 android/release-fingerprint.txt 登记的不一致（期望 $EXPECTED）"
-            exit 1
+            fail "证书指纹与 android/release-fingerprint.txt 登记的不一致（期望 $EXPECTED，实际 $ACTUAL）"
           fi
       - uses: actions/upload-artifact@v4
         with:

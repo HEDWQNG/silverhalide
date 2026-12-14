@@ -76,14 +76,31 @@ tasks.matching { it.name == 'assembleDebug' || it.name == 'assembleRelease' }.co
     }
 }
 
-// 出 release 包必须带固定签名：缺任一项直接失败，不许退回 debug 签名，也不许产出未签名包
-tasks.matching { it.name == 'assembleRelease' || it.name == 'packageRelease' }.configureEach {
-    doFirst {
-        def missing = ['ANDROID_KEYSTORE_PATH', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']
-            .findAll { !System.getenv(it) }
-        if (missing) {
-            throw new GradleException("缺少固定签名环境变量：${missing.join(', ')}")
+// 出 release 包必须带固定签名：缺任一项直接失败，不许退回 debug 签名，也不许产出未签名包。
+// 放在配置阶段校验（而不是等编译完再在打包那一步报错）：几秒内就能看到「哪个变量缺 / 密码错 / 别名不对」。
+def signingEnvNames = ['ANDROID_KEYSTORE_PATH', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']
+if (gradle.startParameter.taskNames.any { it ==~ /(?i).*release.*/ }) {
+    def missing = signingEnvNames.findAll { !System.getenv(it) }
+    if (missing) {
+        throw new GradleException("缺少固定签名环境变量：${missing.join(', ')}")
+    }
+    def keystoreFile = file(System.getenv('ANDROID_KEYSTORE_PATH'))
+    if (!keystoreFile.isFile()) {
+        throw new GradleException("ANDROID_KEYSTORE_PATH 指向的密钥库不存在：${keystoreFile}")
+    }
+    def keyAlias = System.getenv('ANDROID_KEY_ALIAS')
+    def keyStore
+    try {
+        keyStore = java.security.KeyStore.getInstance(keystoreFile, System.getenv('ANDROID_KEYSTORE_PASSWORD').toCharArray())
+    } catch (java.io.IOException e) {
+        throw new GradleException("打不开密钥库：ANDROID_KEYSTORE_PASSWORD 与密钥库不匹配（${e.message}）", e)
+    }
+    try {
+        if (keyStore.getKey(keyAlias, System.getenv('ANDROID_KEY_PASSWORD').toCharArray()) == null) {
+            throw new GradleException("密钥库里没有别名 ${keyAlias}（ANDROID_KEY_ALIAS），现有别名：${java.util.Collections.list(keyStore.aliases())}")
         }
+    } catch (java.security.UnrecoverableKeyException e) {
+        throw new GradleException("取不出私钥：PKCS12 密钥库的私钥口令固定等于库口令（keytool 会忽略 -keypass），ANDROID_KEY_PASSWORD 必须与 ANDROID_KEYSTORE_PASSWORD 相同", e)
     }
 }
 
