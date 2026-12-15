@@ -5,10 +5,13 @@ import type {
   FilmTemplate,
   Orientation,
   OrientationMode,
+  PerfStyleId,
   Rect,
   SquareSpec,
+  StyleSettings,
 } from './types'
 import { CAMERA_BLUR_MAX, cameraParamSegments, getCameraModel } from './cameras'
+import { PERF_STYLES, PERF_STYLE_PITCH } from './presets'
 
 /** 模板整框导出比例（宽/高） */
 export function templateRatio(t: FilmTemplate): number {
@@ -244,13 +247,60 @@ export function withSquareSettings(
   return { ...t, square: { ...t.square, marginPct: settings.marginPct, linePct: settings.linePct } }
 }
 
-/** 把每图齿孔柔化覆盖值物化进 perf 规格（仅含齿孔的胶片模板生效；方形模板/缺省覆盖值恒等返回） */
+/** 每图齿孔覆盖值：柔化度与齿孔样式 */
+export interface PerfMaterialSettings {
+  softness?: number
+  style?: PerfStyleId
+}
+
+/**
+ * 把每图齿孔设置物化进 perf 规格（含齿孔的胶片模板生效；方形模板/缺省设置恒等返回）。
+ * - 样式1 或不传样式：与今天完全相同的路径（只在柔化度有变化时改写 softness，不动孔形/孔色）。
+ * - 样式2：孔宽高 / 圆角 / 孔形 / 孔色按 PERF_STYLES[2] 写入；宽高按「该模板孔距 ÷ 4.75」缩放，
+ *   模板方向为纵向时宽高对调（孔变成横向长条，排在左右两侧）；孔距/边距/孔数/外裁不变。
+ */
 export function withPerfSettings(
   t: FilmTemplate,
-  settings?: { softness: number },
+  settings?: PerfMaterialSettings,
 ): FilmTemplate {
   if (!t.perf || !settings) return t
-  return { ...t, perf: { ...t.perf, softness: settings.softness } }
+  const baseSoftness = t.perf.softness ?? 50
+  const softnessChanged = settings.softness !== undefined && settings.softness !== baseSoftness
+  if (settings.style !== 2) {
+    if (!softnessChanged) return t
+    return { ...t, perf: { ...t.perf, softness: settings.softness } }
+  }
+  const spec = PERF_STYLES[2]
+  const k = t.perf.pitch / PERF_STYLE_PITCH
+  const swap = t.orientation === 'portrait'
+  const w = (swap ? spec.h : spec.w) * k
+  const h = (swap ? spec.w : spec.h) * k
+  const perf = {
+    ...t.perf,
+    ...(softnessChanged ? { softness: settings.softness } : {}),
+    shape: 'rounded' as const,
+    radius: (spec.radius ?? 0) * k,
+    w,
+    h,
+  }
+  return { ...t, perf, holeFill: spec.fill }
+}
+
+/**
+ * 把每图风格化覆盖值物化进模板（仅含齿孔的胶片模板生效）。
+ * 模板无齿孔、未给设置或所有实际生效的开关全关时恒等返回；边缘仿真只在有成像区的黑边类模板生效
+ * （全孔模板即使带着 edgeSimulation=true 也不生效）。seed 由调用方按图片 id 派生。
+ */
+export function withStyleSettings(
+  t: FilmTemplate,
+  settings?: StyleSettings,
+  seed?: number,
+): FilmTemplate {
+  if (!t.perf || !settings) return t
+  const colorOn = settings.hdf || settings.halation || settings.grain
+  const edgeOn = !!settings.edgeSimulation && !!t.imageArea
+  if (!colorOn && !edgeOn) return t
+  return { ...t, styleSettings: { ...settings }, ...(seed !== undefined ? { styleSeed: seed } : {}) }
 }
 
 /** 把每图相机相框设置物化进 camera 规格（仅相机相框模板生效；其他模板/缺省设置恒等返回） */

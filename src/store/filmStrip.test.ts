@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { decodeFilesToItems } from './collage'
 import { DEFAULT_STRIP_SETTINGS, MIN_STRIP_PHOTOS } from '../lib/filmStrip'
+import { EDGE_SIMULATION_STYLE } from '../lib/filmStyle'
 import { releasePreviewImage } from '../lib/image'
 import { getSelectedIndex, useFilmStripStore } from './filmStrip'
 
@@ -38,7 +39,7 @@ describe('useFilmStripStore 胶片条状态', () => {
 
   it('导入 3 张：默认选中第 1 张、设置取默认、不卡 loading、无提示', async () => {
     const store = useFilmStripStore.getState()
-    expect(store.settings).toEqual({ retainPct: 14, loop: false })
+    expect(store.settings).toEqual({ retainPct: 14, loop: false, perfStyle: 1 })
     const result = await store.loadBatch(three())
     expect(result).toEqual({ ok: true, added: 3, skippedHeic: 0 })
     const s = useFilmStripStore.getState()
@@ -95,7 +96,7 @@ describe('useFilmStripStore 胶片条状态', () => {
     const s = useFilmStripStore.getState()
     expect(s.items.map((i) => i.name)).toEqual(['x.jpg', 'y.jpg', 'z.jpg'])
     expect(s.selectedId).toBe(s.items[0].id)
-    expect(s.settings).toEqual({ retainPct: 20, loop: true })
+    expect(s.settings).toEqual({ retainPct: 20, loop: true, perfStyle: 1 })
     for (const item of old) {
       expect(revoke).toHaveBeenCalledWith(item.url)
       expect(releasePreviewImage).toHaveBeenCalledWith(item.url)
@@ -159,7 +160,7 @@ describe('useFilmStripStore 胶片条状态', () => {
     useFilmStripStore.getState().setSettings({ loop: false })
     expect(useFilmStripStore.getState()).toBe(before)
     useFilmStripStore.getState().setSettings({ retainPct: 80, loop: true })
-    expect(useFilmStripStore.getState().settings).toEqual({ retainPct: 50, loop: true })
+    expect(useFilmStripStore.getState().settings).toEqual({ retainPct: 50, loop: true, perfStyle: 1 })
     useFilmStripStore.getState().setSettings({ retainPct: Number.NaN })
     expect(useFilmStripStore.getState().settings.retainPct).toBe(14)
   })
@@ -206,5 +207,52 @@ describe('useFilmStripStore 胶片条状态', () => {
     expect(useFilmStripStore.getState().notice).toBe('至少需要选择 3 张图片')
     useFilmStripStore.getState().setNotice('')
     expect(useFilmStripStore.getState().notice).toBe('')
+  })
+
+  it('入库默认视图与边缘仿真：竖图默认竖视图，横图归横视图；每张各存一份默认打开的边缘仿真设置', async () => {
+    await useFilmStripStore.getState().loadBatch([makeJpg('v1.jpg'), makeJpg('v2.jpg'), makeJpg('v3.jpg')])
+    let items = useFilmStripStore.getState().items
+    expect(items.every((i) => i.view === 'vertical')).toBe(true)
+    expect(
+      items.every(
+        (i) => i.styleSettings && JSON.stringify(i.styleSettings) === JSON.stringify(EDGE_SIMULATION_STYLE),
+      ),
+    ).toBe(true)
+    expect(items.every((i) => i.styleSettings.edgeSimulation)).toBe(true)
+    expect(items.every((i) => !i.styleSettings.hdf && !i.styleSettings.halation && !i.styleSettings.grain)).toBe(true)
+    expect(items[0].styleSettings).not.toBe(items[1].styleSettings)
+    await useFilmStripStore.getState().addFiles([makeJpg('h.jpg')])
+    items = useFilmStripStore.getState().items
+    expect(items[items.length - 1].view).toBe('horizontal')
+  })
+
+  it('片条单次选图上限 10 张：loadBatch 12 张只取前 10；addFiles 12 张也只追加前 10', async () => {
+    const first = Array.from({ length: 12 }, (_, i) => makeJpg(`limit-${i}.jpg`))
+    const result = await useFilmStripStore.getState().loadBatch(first)
+    expect(result).toMatchObject({ ok: true, added: 10 })
+    expect(useFilmStripStore.getState().items.map((i) => i.name)).toEqual(first.slice(0, 10).map((f) => f.name))
+
+    const second = Array.from({ length: 12 }, (_, i) => makeJpg(`more-${i}.jpg`))
+    const added = await useFilmStripStore.getState().addFiles(second)
+    expect(added).toBe(10)
+    expect(useFilmStripStore.getState().items).toHaveLength(20)
+    expect(useFilmStripStore.getState().items.slice(10).map((i) => i.name)).toEqual(
+      second.slice(0, 10).map((f) => f.name),
+    )
+  })
+
+  it('整条边缘仿真开关：同步所有画幅，之后追加的图片沿用关闭状态；颜色开关不受影响', async () => {
+    await useFilmStripStore.getState().loadBatch(three())
+    useFilmStripStore.getState().setEdgeSimulationAll(false)
+    let items = useFilmStripStore.getState().items
+    expect(items.every((i) => i.styleSettings.edgeSimulation === false)).toBe(true)
+    expect(items.every((i) => !i.styleSettings.hdf && !i.styleSettings.halation && !i.styleSettings.grain)).toBe(true)
+
+    await useFilmStripStore.getState().addFiles([makeJpg('after-off.jpg')])
+    items = useFilmStripStore.getState().items
+    expect(items[items.length - 1].styleSettings.edgeSimulation).toBe(false)
+
+    useFilmStripStore.getState().setEdgeSimulationAll(true)
+    expect(useFilmStripStore.getState().items.every((i) => i.styleSettings.edgeSimulation === true)).toBe(true)
   })
 })

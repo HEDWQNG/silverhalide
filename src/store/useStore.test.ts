@@ -3,6 +3,7 @@ import { decodeSize } from '../lib/image'
 import { readPhotoExif, type PhotoExif } from '../lib/exif'
 import type { CameraSettings } from '../templates/types'
 import { currentDefaults, useStore, type ImageItem } from './useStore'
+import { EDGE_SIMULATION_STYLE } from '../lib/filmStyle'
 
 // 图片解码依赖浏览器 API：按文件名返回固定尺寸，其余（格式判定等）走真实实现
 vi.mock('../lib/image', async (importOriginal) => ({
@@ -1017,5 +1018,38 @@ describe('applyTemplateToOthers 同步相机相框样式', () => {
     state().applyTemplateToOthers('a')
     state().setItemCameraSettings('a', { blur: 10 })
     expect(state().items[1].cameraSettings?.blur).toBe(80)
+  })
+})
+
+describe('单次选图上限与黑边默认边缘仿真', () => {
+  it('startBatch 单次 15 张只入库前 10 张；addFiles 单次追加也截到 10 张', async () => {
+    const first = Array.from({ length: 15 }, (_, i) => jpg(`limit-${i}.jpg`))
+    const ok = await state().startBatch('film-135', first)
+    expect(ok).toBe(true)
+    expect(state().items).toHaveLength(10)
+    expect(state().items.map((i) => i.name)).toEqual(first.slice(0, 10).map((f) => f.name))
+
+    const second = Array.from({ length: 12 }, (_, i) => jpg(`more-${i}.jpg`))
+    await state().addFiles(second)
+    expect(state().items).toHaveLength(20)
+    expect(state().items.slice(10).map((i) => i.name)).toEqual(second.slice(0, 10).map((f) => f.name))
+  })
+
+  it('135 黑边 / XPan 黑边导入默认打开边缘仿真（颜色类仍关），135 全孔仍默认全关', async () => {
+    await state().startBatch('film-135-normal', [jpg()])
+    expect(state().items[0].styleSettings).toEqual(EDGE_SIMULATION_STYLE)
+    state().setItemStyleSettings(state().items[0].id, { edgeSimulation: false })
+    expect(state().items[0].styleSettings).toMatchObject({
+      edgeSimulation: false,
+      hdf: false,
+      halation: false,
+      grain: false,
+    })
+
+    await state().startBatch('xpan-normal', [jpg()])
+    expect(state().items[0].styleSettings).toEqual(EDGE_SIMULATION_STYLE)
+
+    await state().startBatch('film-135', [jpg()])
+    expect(state().items[0].styleSettings).toBeUndefined()
   })
 })

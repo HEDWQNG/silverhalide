@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FILM_135_STRIP } from '../templates/presets'
 import { DEFAULT_TRANSFORM } from './collage'
+import { DEFAULT_STYLE_SETTINGS } from './filmStyle'
 import { clearFrameEdgeMasks, exportSteps, stripWindow, type StripSurface } from './filmStrip'
 import {
   exportFilmStrip,
@@ -327,6 +328,8 @@ describe('exportFilmStrip / exportFilmStripCrop：解码方式、进度与文件
       width: 6000,
       height: 4000,
       transform: { ...DEFAULT_TRANSFORM },
+      view: 'horizontal' as const,
+      styleSettings: { ...DEFAULT_STYLE_SETTINGS },
     }))
 
   /** 接管 createImageBitmap：按调用顺序发位图，close 记录调用 */
@@ -369,7 +372,13 @@ describe('exportFilmStrip / exportFilmStripCrop：解码方式、进度与文件
     stubDocument()
     const { createImageBitmap } = stubBitmap(3)
     const items = makeItems(3)
-    const result = await exportFilmStripCrop(items, 1, { retainPct: 14, loop: false }, T, { format: 'png', quality: 0.9 })
+    const result = await exportFilmStripCrop(
+      items,
+      1,
+      { retainPct: 14, loop: false, perfStyle: 1 },
+      T,
+      { format: 'png', quality: 0.9 },
+    )
     expect(createImageBitmap).toHaveBeenCalledTimes(3)
     expect(saveOutput).toHaveBeenCalledWith(expect.any(Blob), '2_film-135-strip.png')
     expect(result).toEqual({ target: 'download', name: '2_film-135-strip.png', width: 8347, height: 5833, attempt: 0 })
@@ -378,7 +387,13 @@ describe('exportFilmStrip / exportFilmStripCrop：解码方式、进度与文件
   it('首张未勾选首尾相连：左槽留空，只解码 2 张', async () => {
     stubDocument()
     const { createImageBitmap } = stubBitmap(2)
-    const result = await exportFilmStripCrop(makeItems(3), 0, { retainPct: 14, loop: false }, T, { format: 'jpeg', quality: 0.9 })
+    const result = await exportFilmStripCrop(
+      makeItems(3),
+      0,
+      { retainPct: 14, loop: false, perfStyle: 1 },
+      T,
+      { format: 'jpeg', quality: 0.9 },
+    )
     expect(createImageBitmap).toHaveBeenCalledTimes(2)
     expect(result.name).toBe('1_film-135-strip.jpg')
   })
@@ -418,7 +433,13 @@ describe('exportFilmStrip / exportFilmStripCrop：解码方式、进度与文件
     stubDocument()
     stubBitmap(1)
     await expect(
-      exportFilmStripCrop(makeItems(3), -1, { retainPct: 14, loop: false }, T, { format: 'jpeg', quality: 0.9 }),
+      exportFilmStripCrop(
+        makeItems(3),
+        -1,
+        { retainPct: 14, loop: false, perfStyle: 1 },
+        T,
+        { format: 'jpeg', quality: 0.9 },
+      ),
     ).rejects.toThrow('没有选中的图片')
     expect(saveOutput).not.toHaveBeenCalled()
   })
@@ -434,6 +455,8 @@ describe('exportFilmStripCrops：按当前顺序批量导出全部截取图', ()
       width: 6000,
       height: 4000,
       transform: { ...DEFAULT_TRANSFORM },
+      view: 'horizontal' as const,
+      styleSettings: { ...DEFAULT_STYLE_SETTINGS },
     }))
 
   /** 接管 createImageBitmap：按调用顺序循环发位图，close 记录调用 */
@@ -455,7 +478,7 @@ describe('exportFilmStripCrops：按当前顺序批量导出全部截取图', ()
     stubBitmap(5)
     const items = makeItems(['1.jpg', '2.jpg', '1.jpg'])
     const progress: string[] = []
-    const outcome = await exportFilmStripCrops(items, { retainPct: 20, loop: true }, T, {
+    const outcome = await exportFilmStripCrops(items, { retainPct: 20, loop: true, perfStyle: 1 }, T, {
       format: 'jpeg',
       quality: 0.9,
       onProgress: (done, total) => progress.push(`${done}/${total}`),
@@ -484,7 +507,7 @@ describe('exportFilmStripCrops：按当前顺序批量导出全部截取图', ()
       if (url === 'blob:2') throw new Error('图片加载失败')
       return { naturalWidth: 6000, naturalHeight: 4000 } as unknown as HTMLImageElement
     })
-    const outcome = await exportFilmStripCrops(items, { retainPct: 14, loop: false }, T, {
+    const outcome = await exportFilmStripCrops(items, { retainPct: 14, loop: false, perfStyle: 1 }, T, {
       format: 'jpeg',
       quality: 0.9,
     })
@@ -502,7 +525,7 @@ describe('exportFilmStripCrops：按当前顺序批量导出全部截取图', ()
     vi.stubGlobal('window', { createImageBitmap })
     vi.mocked(getPreviewImage).mockRejectedValue(new Error('图片加载失败'))
     await expect(
-      exportFilmStripCrops(makeItems(['1.jpg', '2.jpg', '3.jpg']), { retainPct: 14, loop: false }, T, {
+      exportFilmStripCrops(makeItems(['1.jpg', '2.jpg', '3.jpg']), { retainPct: 14, loop: false, perfStyle: 1 }, T, {
         format: 'jpeg',
         quality: 0.9,
       }),

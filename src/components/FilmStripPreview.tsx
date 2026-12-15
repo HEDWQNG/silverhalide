@@ -9,11 +9,12 @@ import {
   stripPreviewDecodeSize,
   stripPreviewDensity,
   stripScrollLeft,
+  stripViewSize,
   type StripRenderImage,
 } from '../lib/filmStrip'
 import { getPreviewImage } from '../lib/image'
 import { isMobileUi } from '../lib/platform'
-import { FILM_135_STRIP } from '../templates/presets'
+import type { FilmTemplate } from '../templates/types'
 import { getSelectedIndex, type FilmStripItem } from '../store/filmStrip'
 
 /** 视口外多少像素内的格子提前画好、超出多少释放位图 */
@@ -31,17 +32,30 @@ async function decodePreviewImage(
   item: FilmStripItem,
   bitmapDensity: number,
   scale: number,
+  template: FilmTemplate,
 ): Promise<{ image: StripRenderImage; release: () => void }> {
   if ('createImageBitmap' in window) {
     try {
-      const { width, height } = stripPreviewDecodeSize(item.width, item.height, bitmapDensity, FILM_135_STRIP, scale)
+      // 有效宽高（竖视图对调）算解码尺寸；位图保持原朝向，算完把宽高对调回来
+      const eff = stripViewSize(item.view, item.width, item.height)
+      const { width, height } = stripPreviewDecodeSize(eff.width, eff.height, bitmapDensity, template, scale)
+      const resizeWidth = item.view === 'vertical' ? height : width
+      const resizeHeight = item.view === 'vertical' ? width : height
       const bmp = await createImageBitmap(item.file, {
         imageOrientation: 'from-image',
-        resizeWidth: width,
-        resizeHeight: height,
+        resizeWidth,
+        resizeHeight,
       })
       return {
-        image: { source: bmp, srcW: bmp.width, srcH: bmp.height, transform: item.transform },
+        image: {
+          source: bmp,
+          srcW: bmp.width,
+          srcH: bmp.height,
+          transform: item.transform,
+          view: item.view,
+          styleSettings: item.styleSettings,
+          id: item.id,
+        },
         release: () => bmp.close(),
       }
     } catch {
@@ -50,7 +64,15 @@ async function decodePreviewImage(
   }
   const img = await getPreviewImage(item.url)
   return {
-    image: { source: img, srcW: img.naturalWidth, srcH: img.naturalHeight, transform: item.transform },
+    image: {
+      source: img,
+      srcW: img.naturalWidth,
+      srcH: img.naturalHeight,
+      transform: item.transform,
+      view: item.view,
+      styleSettings: item.styleSettings,
+      id: item.id,
+    },
     release: () => {},
   }
 }
@@ -59,6 +81,8 @@ async function decodePreviewImage(
 interface PaintedCell {
   item: FilmStripItem
   scale: number
+  /** 解码时该图的视图：视图变了要按新有效宽高重新解码 */
+  view: FilmStripItem['view']
   /** null = 解码失败，格子只画黑片基与齿孔 */
   image: StripRenderImage | null
   release: () => void
@@ -68,10 +92,14 @@ interface FilmStripPreviewProps {
   items: FilmStripItem[]
   selectedId: string | null
   onSelect: (id: string) => void
+  /** 有效片条模板（已物化整条设置的齿孔样式）：预览与导出统一传它 */
+  template: FilmTemplate
   /** 导出期间禁用点选 */
   disabled?: boolean
   /** 第一格画出后调用一次（父组件据此撤掉「正在生成预览…」遮罩） */
   onFirstPaint: () => void
+  /** 风格化预览失败提示（成功时传空串清掉）；不中断编辑 */
+  onStyleError?: (message: string) => void
 }
 
 /**
@@ -79,7 +107,15 @@ interface FilmStripPreviewProps {
  * 进视口（含两侧缓冲）才解码绘制，远离视口后释放位图；选中格高亮描边并自动滚进视野。
  * 点任意格切换当前选中图。位图按屏幕像素比放大，最多 2 倍，任何一边都远小于 8192px。
  */
-export function FilmStripPreview({ items, selectedId, onSelect, disabled = false, onFirstPaint }: FilmStripPreviewProps) {
+export function FilmStripPreview({
+  items,
+  selectedId,
+  onSelect,
+  template,
+  disabled = false,
+  onFirstPaint,
+  onStyleError,
+}: FilmStripPreviewProps) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const paintedRef = useRef(new Map<string, PaintedCell>())
   const pendingRef = useRef(new Set<string>())
@@ -93,15 +129,27 @@ export function FilmStripPreview({ items, selectedId, onSelect, disabled = false
   itemsRef.current = items
   const onFirstPaintRef = useRef(onFirstPaint)
   onFirstPaintRef.current = onFirstPaint
+  const onStyleErrorRef = useRef(onStyleError)
+  onStyleErrorRef.current = onStyleError
+  // 每格各自的风格化失败原因：某格恢复成功或离屏后，其余格的原因仍留在提示里
+  const styleErrorsRef = useRef(new Map<string, string>())
+  const flushStyleErrors = useCallback(() => {
+    onStyleErrorRef.current?.(Array.from(new Set(styleErrorsRef.current.values())).join('；'))
+  }, [])
+  const templateRef = useRef(template)
+  templateRef.current = template
 
   const filmHeight = isMobileUi() ? STRIP_PREVIEW_FILM_HEIGHT_MOBILE : STRIP_PREVIEW_FILM_HEIGHT
   const density = useMemo(
-    () => stripPreviewDensity(filmHeight, window.devicePixelRatio, FILM_135_STRIP),
-    [filmHeight],
+    () => stripPreviewDensity(filmHeight, window.devicePixelRatio, template),
+    [filmHeight, template],
   )
   const densityRef = useRef(density)
   densityRef.current = density
-  const cells = useMemo(() => stripPreviewCells(items.length, density.css, FILM_135_STRIP), [items.length, density])
+  const cells = useMemo(
+    () => stripPreviewCells(items.length, density.css, template),
+    [items.length, density, template],
+  )
   const selectedIndex = getSelectedIndex(items, selectedId)
 
   const releaseCell = useCallback((id: string) => {
@@ -109,13 +157,14 @@ export function FilmStripPreview({ items, selectedId, onSelect, disabled = false
     if (!entry) return
     entry.release()
     paintedRef.current.delete(id)
+    if (styleErrorsRef.current.delete(id)) flushStyleErrors()
     // 缩到 1×1 释放位图占的内存；格子离屏后只剩按钮自己的黑底
     const canvas = scrollerRef.current?.querySelector<HTMLCanvasElement>(`[data-strip-cell="${id}"] canvas`)
     if (canvas) {
       canvas.width = 1
       canvas.height = 1
     }
-  }, [])
+  }, [flushStyleErrors])
 
   /**
    * 画一格：串行执行（同一时刻只解码一张）；位图够用只重画，取景放大倍数变了才重新解码。
@@ -132,14 +181,16 @@ export function FilmStripPreview({ items, selectedId, onSelect, disabled = false
         let index = indexOf()
         if (index < 0) return
         const { bitmap } = densityRef.current
-        const scale = stripPreviewDecodeScale(itemsRef.current[index].transform.zoom)
+        const current = itemsRef.current[index]
+        const scale = stripPreviewDecodeScale(current.transform.zoom)
+        const view = current.view
         let entry = paintedRef.current.get(id)
-        if (!entry || !entry.image || entry.scale !== scale) {
+        if (!entry || !entry.image || entry.scale !== scale || entry.view !== view) {
           entry?.release()
           let image: StripRenderImage | null = null
           let release: () => void = () => {}
           try {
-            const decoded = await decodePreviewImage(itemsRef.current[index], bitmap, scale)
+            const decoded = await decodePreviewImage(itemsRef.current[index], bitmap, scale, templateRef.current)
             image = decoded.image
             release = decoded.release
           } catch {
@@ -151,15 +202,36 @@ export function FilmStripPreview({ items, selectedId, onSelect, disabled = false
             release()
             return
           }
-          entry = { item: itemsRef.current[index], scale, image, release }
+          entry = { item: itemsRef.current[index], scale, view, image, release }
         }
         const item = itemsRef.current[index]
         entry.item = item
         const images: (StripRenderImage | undefined)[] = []
-        if (entry.image) images[index] = { ...entry.image, transform: item.transform }
+        if (entry.image) {
+          images[index] = {
+            ...entry.image,
+            transform: item.transform,
+            view: item.view,
+            styleSettings: item.styleSettings,
+            id: item.id,
+          }
+        }
         const canvas = scrollerRef.current?.querySelector<HTMLCanvasElement>(`[data-strip-cell="${id}"] canvas`)
         if (canvas) {
-          paintStripWindow(canvas, cellWindow(index, itemsRef.current.length, FILM_135_STRIP), bitmap, images, FILM_135_STRIP)
+          const w = cellWindow(index, itemsRef.current.length, templateRef.current)
+          try {
+            paintStripWindow(canvas, w, bitmap, images, templateRef.current)
+            styleErrorsRef.current.delete(id)
+            flushStyleErrors()
+          } catch (e) {
+            const message = e instanceof Error ? e.message : String(e)
+            if (!message.startsWith('风格化失败')) throw e
+            // 风格化失败：保留未风格化画面并报告原因，不中断预览
+            const plain = images.map((im) => (im ? { ...im, styleSettings: undefined } : im))
+            paintStripWindow(canvas, w, bitmap, plain, templateRef.current)
+            styleErrorsRef.current.set(id, message)
+            flushStyleErrors()
+          }
         }
         paintedRef.current.set(id, entry)
         if (!firstPaintRef.current) {
@@ -170,7 +242,7 @@ export function FilmStripPreview({ items, selectedId, onSelect, disabled = false
       .catch(() => {
         // 单格绘制意外失败不能拖垮整条队列：链保持可继续，后续格子照常上画
       })
-  }, [])
+  }, [flushStyleErrors])
 
   // 鼠标滚轮横向滚动胶片条（向下滚 → 向右），并且不带着整页上下滚。
   // React 的 onWheel 是被动监听，preventDefault() 不生效，必须用原生非被动监听。
@@ -260,6 +332,11 @@ export function FilmStripPreview({ items, selectedId, onSelect, disabled = false
       if (item && item !== entry.item) paintCell(id)
     }
   }, [items, paintCell])
+
+  // 齿孔样式（有效模板）变了：已画出的格子按新模板重画
+  useEffect(() => {
+    for (const id of paintedRef.current.keys()) paintCell(id)
+  }, [template, paintCell])
 
   // 卸载：放掉全部位图，排队中的任务不再落笔
   useEffect(() => {

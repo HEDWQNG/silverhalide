@@ -19,7 +19,12 @@ import { isMobileUi, isNativeApp } from '../lib/platform'
 import { useSelectedItem, useStore } from '../store/useStore'
 import { LoadingOverlay } from './LoadingOverlay'
 
-export function ExportBar() {
+interface ExportBarProps {
+  /** 单张导出（本地忙状态）变化时通知外层，便于同步禁用「清空」等页面操作 */
+  onBusyChange?: (busy: boolean) => void
+}
+
+export function ExportBar({ onBusyChange }: ExportBarProps = {}) {
   const items = useStore((s) => s.items)
   const exporting = useStore((s) => s.exporting)
   const setExporting = useStore((s) => s.setExporting)
@@ -55,14 +60,18 @@ export function ExportBar() {
     setError('')
     setNotice('')
     setSingleBusy(true)
+    onBusyChange?.(true)
     try {
       const target = await exportSingle(selected, opts)
       if (target === 'gallery') setNotice('已保存到相册（Pictures/Silverhalide）')
       else if (target === 'share') setNotice('已打开分享面板')
     } catch (e) {
-      setError(e instanceof Error ? e.message : '导出失败')
+      const reason = e instanceof Error ? e.message : '导出失败'
+      const index = items.findIndex((i) => i.id === selected.id)
+      setError(index >= 0 ? `第 ${index + 1} 张导出失败：${reason}` : `导出失败：${reason}`)
     } finally {
       setSingleBusy(false)
+      onBusyChange?.(false)
     }
   }
 
@@ -84,13 +93,17 @@ export function ExportBar() {
     }
     setExporting({ done: 0, total: readyCount })
     const onProgress = (done: number, total: number) => setExporting({ done, total })
+    const failures: string[] = []
+    const onItemError = (index: number, reason: string) => {
+      failures.push(`第 ${index + 1} 张导出失败：${reason}`)
+    }
     try {
       if (batchMode === 'zip') {
-        await exportAll(items, opts, onProgress)
+        await exportAll(items, opts, onProgress, onItemError)
       } else if (dir) {
-        await exportAllToDirectory(items, dir, opts, onProgress)
+        await exportAllToDirectory(items, dir, opts, onProgress, onItemError)
       } else {
-        const targets = await exportAllPerImage(items, opts, onProgress)
+        const targets = await exportAllPerImage(items, opts, onProgress, onItemError)
         const gallery = targets.filter((t) => t === 'gallery').length
         if (gallery > 0) {
           setNotice(
@@ -100,8 +113,11 @@ export function ExportBar() {
           )
         }
       }
+      // 单张失败不中断其余张：成功的照常落盘，失败的逐条列出序号与原因
+      if (failures.length) setError(failures.join('；'))
     } catch (e) {
-      setError(e instanceof Error ? e.message : '导出失败')
+      // 全部失败时导出函数会抛错：若已收集到逐张原因，仍按序号逐条列出
+      setError(failures.length ? failures.join('；') : e instanceof Error ? e.message : '导出失败')
     } finally {
       setExporting(null)
     }
@@ -183,4 +199,3 @@ export function ExportBar() {
     </div>
   )
 }
-

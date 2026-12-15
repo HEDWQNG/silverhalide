@@ -14,6 +14,7 @@ import { getPreviewImage } from '../lib/image'
 import { DEFAULT_JPEG_QUALITY, MIN_JPEG_QUALITY } from '../lib/render'
 import { saveTargetMessage } from '../lib/save'
 import { useCollageStore } from '../store/collage'
+import { ClearPhotosButton } from './ClearPhotosButton'
 import { CollageFullscreen } from './CollageFullscreen'
 import { CollageStage } from './CollageStage'
 import { LoadingOverlay } from './LoadingOverlay'
@@ -60,6 +61,7 @@ export function CollagePage() {
   const setItemTransform = useCollageStore((s) => s.setItemTransform)
   const resetItemTransform = useCollageStore((s) => s.resetItemTransform)
   const resetSettings = useCollageStore((s) => s.resetSettings)
+  const clearAll = useCollageStore((s) => s.clearAll)
 
   const [mobileTab, setMobileTab] = useState<MobileToolTab>('layout')
   const [fullscreen, setFullscreen] = useState(false)
@@ -205,8 +207,13 @@ export function CollagePage() {
         <>
           {/* 照片顺序列表：位于主 Tab 之下、预览区之上；预览区仍保持自己的吸顶定位 */}
           <section className="panel collage-strip-panel">
-            <div className="collage-strip-label">
-              拼图照片顺序列表
+            <div className="collage-strip-label photo-list-head">
+              <span>拼图照片顺序列表</span>
+              <ClearPhotosButton
+                count={items.length}
+                disabled={exporting || loading}
+                onClear={clearAll}
+              />
             </div>
             <SortableThumbStrip
               items={items}

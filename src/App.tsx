@@ -171,7 +171,7 @@ export default function App() {
     // 已有胶片条：新一批会连同排序与取景一并替换，先确认（不足 3 张的提示由 store 给，不先弹确认）
     if (files.length >= MIN_STRIP_PHOTOS && items.length > 0) {
       const ok = await askConfirm(
-        `导入新图片将替换当前胶片条的 ${items.length} 张图片（含排序与取景），是否继续？`,
+        `导入新图片将替换当前片条的 ${items.length} 张图片（含排序与取景），是否继续？`,
         STRIP_REPLACE_CONFIRM_KEY,
       )
       if (!ok) return

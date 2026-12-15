@@ -1,10 +1,34 @@
 import { create } from 'zustand'
 import { DEFAULT_TRANSFORM, type CellTransform } from '../lib/collage'
-import { DEFAULT_STRIP_SETTINGS, MIN_STRIP_PHOTOS, clampRetainPct, type StripSettings } from '../lib/filmStrip'
+import {
+  DEFAULT_STRIP_SETTINGS,
+  MIN_STRIP_PHOTOS,
+  clampRetainPct,
+  defaultStripView,
+  type StripSettings,
+  type StripView,
+} from '../lib/filmStrip'
+import { EDGE_SIMULATION_STYLE, clampStyleSettings, styleSettingsEqual } from '../lib/filmStyle'
+import { limitPhotoSelection } from '../lib/photoLimit'
+import type { StyleSettings } from '../templates/types'
 import { clampTransform, decodeFilesToItems, releaseCollageItems, type CollagePhotoItem } from './collage'
 
 /** 胶片条的图片项：沿用拼图的图片项形状，缩略图条（SortableThumbStrip）原样复用 */
-export type FilmStripItem = CollagePhotoItem
+export type FilmStripItem = CollagePhotoItem & {
+  /** 每张图的视图：入库按显示尺寸默认（高大于宽 = 竖视图） */
+  view: StripView
+  /** 每张图自己的风格化设置：入库写入默认打开「边缘仿真」的设置 */
+  styleSettings: StyleSettings
+}
+
+/** 解码后的通用图片项 → 胶片条图片项：补上默认视图与边缘仿真设置（默认打开；追加时沿用整条当前开关） */
+function withStripDefaults(item: CollagePhotoItem, edgeSimulation = true): FilmStripItem {
+  return {
+    ...item,
+    view: defaultStripView(item.width, item.height),
+    styleSettings: { ...EDGE_SIMULATION_STYLE, edgeSimulation },
+  }
+}
 
 /** 当前选中图在列表里的下标（没有选中时为 -1） */
 export function getSelectedIndex(items: ReadonlyArray<FilmStripItem>, selectedId: string | null): number {
@@ -48,6 +72,14 @@ interface FilmStripState {
   setSettings: (patch: Partial<StripSettings>) => void
   setItemTransform: (id: string, patch: Partial<CellTransform>) => void
   resetItemTransform: (id: string) => void
+  /** 切换当前图片的横/竖视图（切换视图复位该图取景） */
+  setItemView: (id: string, view: StripView) => void
+  /** 改当前图片的风格化设置（在有效设置上合并并钳制到 0..100） */
+  setItemStyleSettings: (id: string, patch: Partial<StyleSettings>) => void
+  /** 整条胶片边缘仿真开关：同步所有画幅（与齿孔样式同级的整条设置；默认打开） */
+  setEdgeSimulationAll: (edgeSimulation: boolean) => void
+  /** 把当前图的风格化设置快照套到其余图片（只同步风格化，不动视图/取景/顺序）；返回套用张数 */
+  applyStyleToOthers: (id: string) => number
   setNotice: (notice: string) => void
 }
 
@@ -63,13 +95,14 @@ export const useFilmStripStore = create<FilmStripState>((set, get) => ({
   notice: '',
 
   loadBatch: async (files) => {
-    if (files.length < MIN_STRIP_PHOTOS) {
+    const picked = limitPhotoSelection(files)
+    if (picked.length < MIN_STRIP_PHOTOS) {
       set({ notice: `至少需要选择 ${MIN_STRIP_PHOTOS} 张图片` })
       return { ok: false, added: 0, skippedHeic: 0 }
     }
     set({ loading: true, notice: '' })
     try {
-      const { items: decoded, skippedHeic } = await decodeFilesToItems(files)
+      const { items: decoded, skippedHeic } = await decodeFilesToItems(picked)
       if (decoded.length < MIN_STRIP_PHOTOS) {
         // 可用图片不足：这一批不入库，已有的胶片条原样保留
         releaseCollageItems(decoded)
@@ -77,9 +110,10 @@ export const useFilmStripStore = create<FilmStripState>((set, get) => ({
         return { ok: false, added: decoded.length, skippedHeic }
       }
       releaseCollageItems(get().items)
+      const stripItems = decoded.map((item) => withStripDefaults(item))
       set({
-        items: decoded,
-        selectedId: decoded[0]?.id ?? null,
+        items: stripItems,
+        selectedId: stripItems[0]?.id ?? null,
         loading: false,
         notice: skippedHeic > 0 ? heicNotice(skippedHeic) : '',
       })
@@ -93,7 +127,11 @@ export const useFilmStripStore = create<FilmStripState>((set, get) => ({
 
   addFiles: async (files) => {
     if (!files.length) return 0
-    const { items: added, skippedHeic } = await decodeFilesToItems(files)
+    // 片条也按每种边框的单次选图上限截断
+    const { items: decoded, skippedHeic } = await decodeFilesToItems(limitPhotoSelection(files))
+    // 追加图片沿用整条当前边缘仿真开关（关掉后新加的也不突然带边缘仿真）
+    const edgeSimulation = get().items[0]?.styleSettings?.edgeSimulation ?? true
+    const added = decoded.map((item) => withStripDefaults(item, edgeSimulation))
     set((s) => ({
       items: [...s.items, ...added],
       selectedId: s.selectedId ?? added[0]?.id ?? null,
@@ -142,8 +180,17 @@ export const useFilmStripStore = create<FilmStripState>((set, get) => ({
     set((s) => {
       const retainPct = patch.retainPct === undefined ? s.settings.retainPct : clampRetainPct(patch.retainPct)
       const loop = patch.loop === undefined ? s.settings.loop : patch.loop
-      if (retainPct === s.settings.retainPct && loop === s.settings.loop) return s
-      return { settings: { retainPct, loop } }
+      // 非法齿孔样式不写入（只接受 1 / 2）
+      const perfStyle =
+        patch.perfStyle === 1 || patch.perfStyle === 2 ? patch.perfStyle : s.settings.perfStyle
+      if (
+        retainPct === s.settings.retainPct &&
+        loop === s.settings.loop &&
+        perfStyle === s.settings.perfStyle
+      ) {
+        return s
+      }
+      return { settings: { retainPct, loop, perfStyle } }
     }),
 
   setItemTransform: (id, patch) =>
@@ -157,6 +204,56 @@ export const useFilmStripStore = create<FilmStripState>((set, get) => ({
     set((s) => ({
       items: s.items.map((i) => (i.id === id ? { ...i, transform: { ...DEFAULT_TRANSFORM } } : i)),
     })),
+
+  setItemView: (id, view) =>
+    set((s) => {
+      if (view !== 'horizontal' && view !== 'vertical') return s
+      const target = s.items.find((i) => i.id === id)
+      if (!target || target.view === view) return s
+      return {
+        items: s.items.map((i) =>
+          i.id === id ? { ...i, view, transform: { ...DEFAULT_TRANSFORM } } : i,
+        ),
+      }
+    }),
+
+  setItemStyleSettings: (id, patch) =>
+    set((s) => {
+      if (Object.keys(patch).length === 0) return s
+      let changed = false
+      const items = s.items.map((i) => {
+        if (i.id !== id) return i
+        const current = clampStyleSettings(i.styleSettings ?? EDGE_SIMULATION_STYLE)
+        const next = clampStyleSettings({ ...current, ...patch })
+        if (styleSettingsEqual(current, next)) return i
+        changed = true
+        return { ...i, styleSettings: next }
+      })
+      return changed ? { items } : s
+    }),
+
+  setEdgeSimulationAll: (edgeSimulation) =>
+    set((s) => {
+      let changed = false
+      const items = s.items.map((i) => {
+        const current = clampStyleSettings(i.styleSettings ?? EDGE_SIMULATION_STYLE)
+        if (current.edgeSimulation === edgeSimulation) return i
+        changed = true
+        return { ...i, styleSettings: { ...current, edgeSimulation } }
+      })
+      return changed ? { items } : s
+    }),
+
+  applyStyleToOthers: (id) => {
+    const { items } = get()
+    const source = items.find((i) => i.id === id)
+    if (!source || items.length < 2) return 0
+    const snapshot = clampStyleSettings(source.styleSettings ?? EDGE_SIMULATION_STYLE)
+    set({
+      items: items.map((i) => (i.id === id ? i : { ...i, styleSettings: { ...snapshot } })),
+    })
+    return items.length - 1
+  },
 
   // 同值不产生新状态（引用不变，订阅方不重渲染）
   setNotice: (notice) => set((s) => (s.notice === notice ? s : { notice })),

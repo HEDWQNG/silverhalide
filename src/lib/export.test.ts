@@ -4,6 +4,7 @@ import { CAMERA_STYLE_DEFAULTS, DEFAULT_CAMERA_ID, getCameraModel } from '../tem
 import type { CameraSettings } from '../templates/types'
 import type { ImageItem } from '../store/useStore'
 import type { PhotoExif } from './exif'
+import { EDGE_SIMULATION_STYLE } from './filmStyle'
 import { effectiveCrop, itemTemplate, needsDirectoryPicker, outName, uniqueFileName, zipSuffix } from './export'
 
 /** 构造最小图片项（itemTemplate 只依赖尺寸/边框/方向） */
@@ -44,6 +45,17 @@ describe('itemTemplate 逐图边框与方向', () => {
     expect(ratioLabel(itemTemplate(item(4000, 3000, 'auto', 'film-135')))).toBe('21:20')
     expect(ratioLabel(itemTemplate(item(4000, 3000, 'auto', 'xpan')))).toBe('13:7')
     expect(ratioLabel(itemTemplate(item(3000, 4000, 'auto', 'xpan')))).toBe('7:13')
+  })
+
+  it('135 黑边 / XPan 黑边默认带边缘仿真设置，135 全孔默认不带', () => {
+    const normal = itemTemplate(item(4000, 3000, 'auto', 'film-135-normal'))
+    expect(normal.styleSettings).toEqual(EDGE_SIMULATION_STYLE)
+    expect(normal.styleSeed).toBeDefined()
+    const xpan = itemTemplate(item(4000, 3000, 'auto', 'xpan-normal'))
+    expect(xpan.styleSettings).toEqual(EDGE_SIMULATION_STYLE)
+    const full = itemTemplate(item(4000, 3000, 'auto', 'film-135'))
+    expect(full.styleSettings).toBeUndefined()
+    expect(full.styleSeed).toBeUndefined()
   })
 })
 

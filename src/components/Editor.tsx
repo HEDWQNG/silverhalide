@@ -8,9 +8,12 @@ import {
   withCameraSettings,
   withPerfSettings,
   withSquareSettings,
+  withStyleSettings,
 } from '../templates/geometry'
 import { cameraStyle, effectiveCameraSettings, type CameraStyle } from '../lib/cameraSettings'
 import { PREVIEW_MAX_EDGE } from '../lib/export'
+import { defaultStyleSettingsForTemplate, styleSeedFromId, styleSettingsEqual } from '../lib/filmStyle'
+import type { StyleSettings } from '../templates/types'
 import {
   useSelectedItem,
   useStore,
@@ -25,6 +28,7 @@ import { PerfSettings } from './PerfSettings'
 import { TemplatePicker } from './TemplatePicker'
 import { PreviewOverlay } from './PreviewOverlay'
 import { SquareSettings } from './SquareSettings'
+import { StyleSettings as StyleSettingsPanel } from './StyleSettings'
 
 /**
  * 按选中图自身边框与方向取有效模板，并物化方形/齿孔滑块与相机相框的覆盖值。
@@ -42,17 +46,23 @@ function useOrientedTemplate() {
   const perfSettings = item?.perfSettings
   const cameraSettings = item?.cameraSettings
   const exif = item?.exif
+  const styleSettings = item?.styleSettings ?? defaultStyleSettingsForTemplate(templateId)
+  const itemId = item?.id ?? templateId
   return useMemo(
     () =>
       withCameraSettings(
-        withPerfSettings(
-          withSquareSettings(orientTemplate(getTemplate(templateId), resolveOrientation(mode, w, h)), squareSettings),
-          perfSettings,
+        withStyleSettings(
+          withPerfSettings(
+            withSquareSettings(orientTemplate(getTemplate(templateId), resolveOrientation(mode, w, h)), squareSettings),
+            perfSettings,
+          ),
+          styleSettings,
+          styleSeedFromId(itemId),
         ),
         // 非相机模板恒等返回；相机相框无覆盖值时由自身 EXIF 推导默认，只在依赖变化时重算
         effectiveCameraSettings({ cameraSettings, exif }),
       ),
-    [templateId, mode, w, h, squareSettings, perfSettings, cameraSettings, exif],
+    [templateId, mode, w, h, squareSettings, perfSettings, styleSettings, itemId, cameraSettings, exif],
   )
 }
 
@@ -81,6 +91,7 @@ function ApplyToOthers({ itemId, templateId }: ApplyToOthersProps) {
   const perfSettings = useStore((s) => s.items.find((i) => i.id === itemId)?.perfSettings)
   const cameraSettings = useStore((s) => s.items.find((i) => i.id === itemId)?.cameraSettings)
   const exif = useStore((s) => s.items.find((i) => i.id === itemId)?.exif)
+  const styleSettings = useStore((s) => s.items.find((i) => i.id === itemId)?.styleSettings)
   const [applied, setApplied] = useState<{
     templateId: string
     count: number
@@ -88,6 +99,7 @@ function ApplyToOthers({ itemId, templateId }: ApplyToOthersProps) {
     perfSettings?: PerfSettingsOverride
     /** 应用时的相机相框样式快照；源图不是相机相框时缺省 */
     cameraStyle?: CameraStyle
+    styleSettings?: StyleSettings
   } | null>(null)
 
   // 相机相框有效样式（覆盖值 ?? 由自身 EXIF 推导的默认），与「应用至其他图片」实际同步的字段一致
@@ -97,6 +109,8 @@ function ApplyToOthers({ itemId, templateId }: ApplyToOthersProps) {
     applied?.squareSettings?.marginPct === squareSettings?.marginPct &&
     applied?.squareSettings?.linePct === squareSettings?.linePct &&
     applied?.perfSettings?.softness === perfSettings?.softness &&
+    applied?.perfSettings?.style === perfSettings?.style &&
+    styleSettingsEqual(applied?.styleSettings, styleSettings) &&
     sameCameraStyle(applied?.cameraStyle, style)
   const receipt =
     applied?.templateId === templateId && settingsUnchanged ? `已套用到其他 ${applied.count} 张图片` : ''
@@ -113,6 +127,7 @@ function ApplyToOthers({ itemId, templateId }: ApplyToOthersProps) {
             templateId,
             squareSettings,
             perfSettings,
+            styleSettings,
             cameraStyle: getTemplate(templateId).camera ? style : undefined,
             count: applyTemplateToOthers(itemId),
           })
@@ -133,6 +148,7 @@ export function CropPanel() {
   const setCrop = useStore((s) => s.setCrop)
   const setItemTemplate = useStore((s) => s.setItemTemplate)
   const setItemOrientation = useStore((s) => s.setItemOrientation)
+  const setItemStyleSettings = useStore((s) => s.setItemStyleSettings)
   const template = useOrientedTemplate()
 
   if (!item || item.status !== 'ready') return null
@@ -166,6 +182,12 @@ export function CropPanel() {
       </div>
       <ApplyToOthers key={item.id} itemId={item.id} templateId={item.templateId} />
       {template.perf && <PerfSettings item={item} template={template} />}
+      {template.perf && (
+        <StyleSettingsPanel
+          settings={item.styleSettings ?? defaultStyleSettingsForTemplate(item.templateId)}
+          onChange={(patch) => setItemStyleSettings(item.id, patch)}
+        />
+      )}
       {template.square && <SquareSettings item={item} template={template} />}
       {template.camera && <CameraFrameSettings item={item} template={template} />}
       <div className="cropper-wrap">

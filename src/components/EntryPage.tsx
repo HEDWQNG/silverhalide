@@ -74,9 +74,9 @@ export function EntryPage({
           )}
           {stripCount > 0 && (
             <>
-              <span className="header__note">胶片条：{stripCount} 张图片，选新图片将替换它们</span>
+              <span className="header__note">片条：{stripCount} 张图片，选新图片将替换它们</span>
               <button type="button" className="btn btn--small" onClick={onResumeStrip}>
-                继续胶片条
+                继续片条
               </button>
             </>
           )}
@@ -110,7 +110,7 @@ export function EntryPage({
         batchLoading={batchLoading}
         colorWalkLoading={colorWalkLoading}
       />
-      <p className="entry__foot">胶片边框支持批量 · ColorWalk 单张照片 · 图片仅在本地处理</p>
+      <p className="entry__foot">胶片边框支持批量（每种边框单次最多 10 张）· ColorWalk 单张照片 · 图片仅在本地处理</p>
     </div>
   )
 }
