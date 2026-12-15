@@ -536,11 +536,11 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
     expect(TEMPLATES).not.toContain(COLOR_WALK)
   })
 
-  it('135胶片条：画廊登记在「XPan 黑边」之后，不进逐张边框清单；几何口径 38 帧距 × 35 片宽、36×24 画幅、完整 8 孔', () => {
+  it('135片条：画廊登记在「XPan 黑边」之后，不进逐张边框清单；几何口径 38 帧距 × 35 片宽、36×24 画幅、完整 8 孔', () => {
     expect(getTemplate('film-135-strip')).toBe(FILM_135_STRIP)
     expect(FILM_135_STRIP.strip).toBe(true)
-    expect(FILM_135_STRIP.name).toBe('135胶片条')
-    expect(FILM_135_STRIP.shortName).toBe('135胶片条')
+    expect(FILM_135_STRIP.name).toBe('135片条')
+    expect(FILM_135_STRIP.shortName).toBe('135片条')
     // 逐张边框清单仍是 8 项：胶片条走独立编辑页，不进「本图边框」下拉
     expect(TEMPLATES).toHaveLength(8)
     expect(TEMPLATES).not.toContain(FILM_135_STRIP)

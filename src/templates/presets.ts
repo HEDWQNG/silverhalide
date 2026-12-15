@@ -1,4 +1,4 @@
-import type { FilmTemplate } from './types'
+import type { FilmTemplate, PerfStyleId } from './types'
 import { CAMERA_STYLE_DEFAULTS, DEFAULT_CAMERA_ID } from './cameras'
 
 /**
@@ -13,6 +13,18 @@ const KS_1866 = {
   arcRise: 0.4,
   edgeMargin: 2.0,
 }
+
+/** 齿孔样式规格表：只管孔形、孔色与基础孔尺寸；孔距 / 距片边 / 孔数 / 外裁仍归各模板 */
+export const PERF_STYLES: Record<
+  PerfStyleId,
+  { w: number; h: number; arcRise?: number; radius?: number; fill: string }
+> = {
+  1: { w: 1.98, h: 2.79, arcRise: 0.4, fill: '#ffffff' },
+  2: { w: 1.95, h: 2.77, radius: 0.4, fill: '#ffffff' },
+}
+
+/** 齿孔样式2 规格表的基准孔距（mm）：其他模板按「该模板孔距 ÷ 4.75」缩放 */
+export const PERF_STYLE_PITCH = 4.75
 
 /** 135 全孔：36.75×35mm 成像铺满含齿孔区（1.05:1 = 21:20），白孔叠成像，每帧 8 孔 */
 export const FILM_135: FilmTemplate = {
@@ -106,8 +118,8 @@ export const XPAN_NORMAL: FilmTemplate = {
  */
 export const FILM_135_STRIP: FilmTemplate = {
   id: 'film-135-strip',
-  name: '135胶片条',
-  shortName: '135胶片条',
+  name: '135片条',
+  shortName: '135片条',
   frame: { w: 38, h: 35 },
   imageArea: { w: 36, h: 24 },
   perf: { ...KS_1866, count: 8 },

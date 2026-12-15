@@ -30,6 +30,33 @@ export interface PerfSpec {
    * 齿孔边缘柔化度（0..100，默认 50）：控制物理冲孔边缘羽化过渡与扫描背光微漫射光晕强度。
    */
   softness?: number
+  /** 有值 = 圆角矩形孔（齿孔样式2）；缺省 = 现有 KS-1866 弧边孔形（样式1） */
+  shape?: 'rounded'
+  /** 圆角半径（mm，仅 shape='rounded' 时生效）；尺寸已按模板孔距比例物化 */
+  radius?: number
+}
+
+/** 齿孔样式：1 = 现有孔形，2 = 圆角竖长孔；两种样式的孔色一致（纯白） */
+export type PerfStyleId = 1 | 2
+
+/**
+ * 风格化设置（每张图一份）：HDF 高光、红晕、胶片颗粒三个独立开关，加一个胶片边缘仿真开关。
+ * 135片条与 135 / XPan 黑边默认打开边缘仿真，其余开关默认全关；数值字段即使在关闭时也保留数值（0..100）。
+ */
+export interface StyleSettings {
+  hdf: boolean
+  /** HDF 高光强度 0..100，默认 40 */
+  hdfAmount: number
+  halation: boolean
+  /** 红晕强度 0..100，默认 55 */
+  halationAmount: number
+  grain: boolean
+  /** 胶片颗粒粗细 0..100，默认 30 */
+  grainSize: number
+  /** 胶片颗粒强度 0..100，默认 30 */
+  grainStrength: number
+  /** 胶片边缘仿真：画幅边缘轻微起伏、柔化与随机缺口（仅黑边类模板与 135片条生效） */
+  edgeSimulation: boolean
 }
 
 /** 片框方向：landscape 齿孔上下横排，portrait 齿孔左右竖排 */
@@ -152,6 +179,10 @@ export interface FilmTemplate {
   frame: { w: number; h: number }
   /** 齿孔规格；方形模板无齿孔，缺省 */
   perf?: PerfSpec
+  /** 风格化物化结果（由 withStyleSettings 写入；缺省或全关时不走像素处理） */
+  styleSettings?: StyleSettings
+  /** 风格化颗粒种子（由图片 id 派生，物化时写入模板） */
+  styleSeed?: number
   /** 齿孔填充色（须不透明，柔光阴影继承其 alpha）；方形模板为白底色 */
   holeFill: string
   /** 片框方向，决定齿孔排布轴；方形模板决定裁剪比例取源图比例的 max/min */

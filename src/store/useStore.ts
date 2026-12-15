@@ -7,7 +7,7 @@ import {
   SQUARE_MARGIN_MAX,
   getTemplate,
 } from '../templates/presets'
-import type { OrientationMode } from '../templates/types'
+import type { OrientationMode, PerfStyleId, StyleSettings } from '../templates/types'
 import { cropRatio, orientTemplate, resolveOrientation } from '../templates/geometry'
 import { cameraStyle, effectiveCameraSettings, patchCameraSettings } from '../lib/cameraSettings'
 import { defaultCrop, type NormRect } from '../lib/crop'
@@ -15,6 +15,14 @@ import { readPhotoExif, type PhotoExif } from '../lib/exif'
 import { decodeSize, isHeic, isImageFile, releasePreviewImage } from '../lib/image'
 import { uniformValue } from './uniform'
 import type { CameraSettings } from '../templates/types'
+import {
+  EDGE_SIMULATION_STYLE,
+  clampStyleSettings,
+  defaultStyleSettingsForTemplate,
+  isEdgeSimulationDefaultTemplate,
+  styleSettingsEqual,
+} from '../lib/filmStyle'
+import { limitPhotoSelection } from '../lib/photoLimit'
 
 /** 方形边框滑块每图覆盖值（占画布边长百分比） */
 export interface SquareSettings {
@@ -25,6 +33,8 @@ export interface SquareSettings {
 /** 胶片齿孔柔化滑块每图覆盖值（0..100） */
 export interface PerfSettings {
   softness: number
+  /** 齿孔样式；缺省 = 1（现有孔形） */
+  style?: PerfStyleId
 }
 
 export interface ImageItem {
@@ -47,6 +57,8 @@ export interface ImageItem {
   squareSettings?: SquareSettings
   /** 齿孔边缘柔化度覆盖值；缺省 = PERF_SOFTNESS_DEFAULT（仅胶片齿孔模板有意义） */
   perfSettings?: PerfSettings
+  /** 风格化覆盖值；缺省 = 全关（仅带齿孔的胶片模板有意义） */
+  styleSettings?: StyleSettings
   /** 导入时读出的 EXIF 拍摄信息；没有 EXIF 时各项为空串，读取被拒绝或不支持解码的图片缺省 */
   exif?: PhotoExif
   /** 相机相框设置覆盖值；缺省 = 由自身 EXIF 推导的默认值（仅相机相框模板有意义） */
@@ -76,6 +88,8 @@ interface Store {
   setItemSquareSettings: (id: string, patch: Partial<SquareSettings>) => void
   /** 只修改单张图片的齿孔柔化度滑块（按上限钳制，不动其他图片） */
   setItemPerfSettings: (id: string, patch: Partial<PerfSettings>) => void
+  /** 只修改单张图片的风格化设置（在有效设置上合并、按 0..100 钳制，不动其他图片） */
+  setItemStyleSettings: (id: string, patch: Partial<StyleSettings>) => void
   /** 只修改单张图片的相机相框设置（在有效设置上合并、按上限钳制模糊度，不动其他图片与裁剪） */
   setItemCameraSettings: (id: string, patch: Partial<CameraSettings>) => void
   /** 应用至其他图片：把该图的边框与滑块值套用到其余图片（不改各图朝向/裁剪）；相机相框同步样式，文字保留各图自身；返回其他图片数 */
@@ -84,6 +98,8 @@ interface Store {
   setItemOrientation: (id: string, mode: OrientationMode) => void
   setCrop: (id: string, crop: NormRect) => void
   setExporting: (p: ExportProgress | null) => void
+  /** 清空全部照片（释放 objectURL 与预览缓存、清空选中；不重置入口边框等页面设置） */
+  clearAll: () => void
 }
 
 let seq = 0
@@ -151,6 +167,11 @@ function withTemplateFrom(item: ImageItem, source: ImageItem): ImageItem {
   } else {
     delete next.perfSettings
   }
+  if (tpl.perf && source.styleSettings) {
+    next.styleSettings = { ...source.styleSettings }
+  } else {
+    delete next.styleSettings
+  }
   if (tpl.camera) {
     // 应用模式：各图保留自己的相机名（只有自动推导出的名字跟着机型走）
     next.cameraSettings = patchCameraSettings(effectiveCameraSettings(item), cameraStyle(effectiveCameraSettings(source)), {
@@ -193,7 +214,8 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   addFiles: async (files) => {
-    const accepted = files.filter(isImageFile)
+    // 每种边框类型单次最多选中 10 张图片
+    const accepted = limitPhotoSelection(files.filter(isImageFile))
     const items: ImageItem[] = []
     for (const file of accepted) {
       const base = {
@@ -229,6 +251,10 @@ export const useStore = create<Store>((set, get) => ({
               templateId,
               orientation: mode,
               crop: defaultCrop(i.width, i.height, aspectFor(templateId, mode, i.width, i.height)),
+              // 135片条 / 黑边类模板默认打开边缘仿真：把默认值写入图片项，之后可逐图关闭
+              ...(isEdgeSimulationDefaultTemplate(templateId)
+                ? { styleSettings: { ...EDGE_SIMULATION_STYLE } }
+                : {}),
             }
           : { ...i, templateId, orientation: mode },
       )
@@ -287,12 +313,27 @@ export const useStore = create<Store>((set, get) => ({
         const spec = getTemplate(i.templateId).perf
         const current = i.perfSettings ?? { softness: spec?.softness ?? PERF_SOFTNESS_DEFAULT }
         const next = { ...current, ...patch }
+        const style = next.style === 1 || next.style === 2 ? next.style : current.style
         return {
           ...i,
           perfSettings: {
             softness: clampPct(next.softness, PERF_SOFTNESS_MAX),
+            ...(style !== undefined ? { style } : {}),
           },
         }
+      }),
+    }))
+  },
+
+  // 单图风格化：在有效设置上合并本次修改并钳制到 0..100，只改这一张
+  setItemStyleSettings: (id, patch) => {
+    if (Object.keys(patch).length === 0) return
+    set((s) => ({
+      items: s.items.map((i) => {
+        if (i.id !== id) return i
+        const current = clampStyleSettings(i.styleSettings ?? defaultStyleSettingsForTemplate(i.templateId))
+        const next = clampStyleSettings({ ...current, ...patch })
+        return styleSettingsEqual(current, next) ? i : { ...i, styleSettings: next }
       }),
     }))
   },
@@ -331,6 +372,11 @@ export const useStore = create<Store>((set, get) => ({
     set((s) => ({ items: s.items.map((i) => (i.id === id ? { ...i, crop } : i)) })),
 
   setExporting: (p) => set({ exporting: p }),
+
+  clearAll: () => {
+    releaseItems(get().items)
+    set({ items: [], selectedId: null })
+  },
 }))
 
 export function useSelectedItem(): ImageItem | null {

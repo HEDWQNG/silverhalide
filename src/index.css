@@ -365,6 +365,14 @@ body {
   text-align: right;
 }
 
+.square-settings__check {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 /* 相机相框设置区（裁剪面板，仅相机相框模板）：观感同方形滑块区，行距一致 */
 .camera-settings {
   display: flex;
@@ -3150,5 +3158,134 @@ body {
   .lt-share__actions .btn {
     flex: 1 1 auto;
     min-height: 40px;
+  }
+}
+
+/* ── 齿孔样式 / 横竖视图 两态切换（外观照「本图方向」） ── */
+.two-toggle {
+  display: flex;
+  gap: 4px;
+  padding: 2px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.two-toggle__btn {
+  padding: 4px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.two-toggle__btn.is-active {
+  background: var(--accent);
+  color: #1a1408;
+  font-weight: 600;
+}
+
+.two-toggle__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ── 风格化设置（编辑页裁剪面板 / 135片条「当前图片」共用） ── */
+.style-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.style-settings__title {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.style-settings__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.style-settings__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.style-settings__toggle input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.style-settings__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.style-settings__row input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.style-settings__row input[type='range']:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.style-settings__sub {
+  flex: 0 0 auto;
+}
+
+.style-settings__value {
+  min-width: 44px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* ── 照片列表标题行：左侧标题、右侧「清空」（不进横向滚动的缩略图条） ── */
+.photo-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.collage-strip-panel .photo-list-head {
+  margin-top: 0;
+}
+
+.photo-list-head > span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.clear-photos-btn {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 860px) {
+  .two-toggle__btn {
+    padding: 9px 14px;
   }
 }

@@ -1,17 +1,18 @@
 import type { FilmTemplate } from '../templates/types'
-import type { CellTransform } from './collage'
 import {
   createStripSurface,
   cropBaseDensity,
   cropExportName,
   cropWindow,
-  drawStripFrame,
+  drawStripFrameAsync,
   drawStripHoles,
   exportSteps,
   stripBaseDensity,
   stripExportName,
+  stripViewSize,
   stripWindow,
   type StripExportStep,
+  type StripRenderImage,
   type StripSettings,
   type StripSurface,
   type StripWindow,
@@ -64,12 +65,14 @@ export function verifyStripSurface(surface: StripSurface): boolean {
 }
 
 /** 导出时逐张解码出来的一张图；release 在画完后立即调用，释放解码位图 */
-export interface StripExportImage {
-  source: CanvasImageSource
-  srcW: number
-  srcH: number
-  transform: CellTransform
+export interface StripExportImage extends StripRenderImage {
   release?: () => void
+}
+
+/** renderStripExport 的绘制选项 */
+export interface StripExportRenderOptions {
+  /** 竖视图截取图：编码前把整张画布逆时针转回 90°（宽高对调） */
+  rotateToPortrait?: boolean
 }
 
 export interface StripExportHooks {
@@ -103,6 +106,7 @@ export async function renderStripExport(
   decode: (imageIndex: number) => Promise<StripExportImage>,
   encode: (canvas: HTMLCanvasElement) => Promise<Blob | null>,
   hooks: StripExportHooks = {},
+  renderOptions: StripExportRenderOptions = {},
 ): Promise<StripExportResult> {
   if (!steps.length) throw new Error('没有可用的导出尺寸')
   const reasons: string[] = []
@@ -110,6 +114,7 @@ export async function renderStripExport(
     const step = steps[attempt]
     hooks.onAttempt?.(attempt, step, reasons[reasons.length - 1])
     let surface: StripSurface | undefined
+    let rotated: HTMLCanvasElement | undefined
     try {
       surface = createStripSurface(window, step.density, t, { willReadFrequently: true })
       if (!verifyStripSurface(surface)) throw new Error('画布自检未通过（宽高不符或片基不是不透明黑）')
@@ -125,18 +130,29 @@ export async function renderStripExport(
           throw new Error(`第 ${frame.index + 1} 张图片解码失败（${e instanceof Error ? e.message : String(e)}）`)
         }
         try {
-          drawStripFrame(surface.ctx, surface.layout, position, image, t)
+          await drawStripFrameAsync(surface.ctx, surface.layout, position, image, t)
         } finally {
           image.release?.()
         }
         hooks.onFrame?.(position + 1, total)
       }
       drawStripHoles(surface.ctx, surface.layout, t)
-      const blob = await encode(surface.canvas)
+      // 竖视图截取图：整张（含两侧露边与齿孔）在编码前逆时针转回 90°，原画布立即置零释放。
+      // 旋转放进降档循环内：失败（多为内存不足）按该档失败处理，自动换下一档重来。
+      let outCanvas = surface.canvas
+      if (renderOptions.rotateToPortrait) {
+        rotated = rotateCounterClockwise(surface.canvas)
+        outCanvas = rotated
+      }
+      const blob = await encode(outCanvas)
       if (!blob || blob.size === 0) throw new Error('编码结果为空')
-      return { blob, width: step.width, height: step.height, attempt }
+      return { blob, width: outCanvas.width, height: outCanvas.height, attempt }
     } catch (e) {
       // 立即释放这一档的画布位图：降档多发生在内存紧张的设备上，不能等 GC 回收后再建下一档
+      if (rotated) {
+        rotated.width = 0
+        rotated.height = 0
+      }
       if (surface) {
         surface.canvas.width = 0
         surface.canvas.height = 0
@@ -148,6 +164,22 @@ export async function renderStripExport(
   throw new Error(
     `导出失败（已尝试 ${steps.length} 档尺寸，最后一次 ${last.width}×${last.height}）：${reasons[reasons.length - 1]}`,
   )
+}
+
+/** 新建一张宽高对调的画布，把原画布逆时针转 90° 贴入；贴完立即把原画布置零释放 */
+function rotateCounterClockwise(source: HTMLCanvasElement): HTMLCanvasElement {
+  const rotated = document.createElement('canvas')
+  rotated.width = source.height
+  rotated.height = source.width
+  const ctx = rotated.getContext('2d')
+  if (!ctx) throw new Error('无法创建 Canvas 2D 上下文')
+  ctx.imageSmoothingQuality = 'high'
+  ctx.translate(0, source.width)
+  ctx.rotate(-Math.PI / 2)
+  ctx.drawImage(source, 0, 0)
+  source.width = 0
+  source.height = 0
+  return rotated
 }
 
 /** 导出进度：attempt 为当前档（0 起，大于 0 说明已降档）；done / total 为逐张进度（done 0 = 该档刚开始） */
@@ -181,16 +213,22 @@ export interface FilmStripExportOutcome {
  * 该格式 createImageBitmap 解码不了（如 SVG）时回退到预览 <img>（由预览缓存持有，无需释放）。
  */
 async function decodeForExport(item: FilmStripItem): Promise<StripExportImage> {
+  const common = {
+    transform: item.transform,
+    view: item.view,
+    styleSettings: item.styleSettings,
+    id: item.id,
+  }
   if ('createImageBitmap' in window) {
     try {
       const bmp = await createImageBitmap(item.file, { imageOrientation: 'from-image' })
-      return { source: bmp, srcW: bmp.width, srcH: bmp.height, transform: item.transform, release: () => bmp.close() }
+      return { source: bmp, srcW: bmp.width, srcH: bmp.height, ...common, release: () => bmp.close() }
     } catch {
       // 回退 <img>
     }
   }
   const img = await getPreviewImage(item.url)
-  return { source: img, srcW: img.naturalWidth, srcH: img.naturalHeight, transform: item.transform }
+  return { source: img, srcW: img.naturalWidth, srcH: img.naturalHeight, ...common }
 }
 
 /** 两种导出共用的落盘流程：渲染编码 → 按实际尺寸取名 → saveOutput（浏览器下载 / 相册 / 分享面板） */
@@ -201,9 +239,13 @@ async function runExport(
   t: FilmTemplate,
   opts: FilmStripExportOptions,
   nameOf: (width: number, height: number) => string,
+  rotateToPortrait = false,
 ): Promise<FilmStripExportOutcome> {
   let currentAttempt = 0
   let currentStep = steps[0]
+  // 竖视图截取图会在编码前把整张画布转回竖图：进度 / 预计尺寸按最终宽高报告
+  const displaySize = (step: StripExportStep) =>
+    rotateToPortrait ? { width: step.height, height: step.width } : { width: step.width, height: step.height }
   const { blob, width, height, attempt } = await renderStripExport(
     window,
     steps,
@@ -218,18 +260,28 @@ async function runExport(
       onAttempt: (n, step, previousReason) => {
         currentAttempt = n
         currentStep = step
+        const size = displaySize(step)
         opts.onProgress?.({
           attempt: n,
-          width: step.width,
-          height: step.height,
+          width: size.width,
+          height: size.height,
           done: 0,
           total: window.frames.length,
           previousReason,
         })
       },
-      onFrame: (done, total) =>
-        opts.onProgress?.({ attempt: currentAttempt, width: currentStep.width, height: currentStep.height, done, total }),
+      onFrame: (done, total) => {
+        const size = displaySize(currentStep)
+        opts.onProgress?.({
+          attempt: currentAttempt,
+          width: size.width,
+          height: size.height,
+          done,
+          total,
+        })
+      },
     },
+    { rotateToPortrait },
   )
   const name = nameOf(width, height)
   const target = await saveOutput(blob, name)
@@ -248,7 +300,10 @@ export function stripExportPlan(items: ReadonlyArray<FilmStripItem>, t: FilmTemp
   const steps = exportSteps(
     window,
     stripBaseDensity(
-      items.map((it) => ({ width: it.width, height: it.height })),
+      items.map((it) => {
+        const eff = stripViewSize(it.view, it.width, it.height)
+        return { width: eff.width, height: eff.height }
+      }),
       t,
     ),
     t,
@@ -266,9 +321,10 @@ export function cropExportPlan(
   const selected = items[selectedIndex]
   if (!selected) throw new Error('没有选中的图片，无法导出截取图')
   const window = cropWindow(selectedIndex, items.length, settings.retainPct, settings.loop, t)
+  const eff = stripViewSize(selected.view, selected.width, selected.height)
   const steps = exportSteps(
     window,
-    cropBaseDensity({ width: selected.width, height: selected.height }, selected.transform, t),
+    cropBaseDensity({ width: eff.width, height: eff.height }, selected.transform, t),
     t,
   )
   return { window, steps }
@@ -300,7 +356,17 @@ export async function exportFilmStripCrop(
   opts: FilmStripExportOptions,
 ): Promise<FilmStripExportOutcome> {
   const { window, steps } = cropExportPlan(items, selectedIndex, settings, t)
-  return runExport(window, steps, items, t, opts, () => cropExportName(items[selectedIndex].name, t, opts.format))
+  const selected = items[selectedIndex]
+  const portrait = selected.view === 'vertical'
+  return runExport(
+    window,
+    steps,
+    items,
+    t,
+    opts,
+    () => cropExportName(selected.name, t, opts.format, portrait),
+    portrait,
+  )
 }
 
 /** 批量导出截取图：单张失败记录（index 为 0 起的列表顺序，提示时用 index + 1） */
@@ -336,6 +402,7 @@ async function renderFilmStripCrop(
   opts: { format: 'jpeg' | 'png'; quality: number },
 ): Promise<{ blob: Blob; width: number; height: number; attempt: number }> {
   const { window, steps } = cropExportPlan(items, index, settings, t)
+  const portrait = items[index].view === 'vertical'
   return renderStripExport(
     window,
     steps,
@@ -346,6 +413,8 @@ async function renderFilmStripCrop(
       return decodeForExport(item)
     },
     (canvas) => canvasToBlob(canvas, opts.format, opts.quality),
+    {},
+    { rotateToPortrait: portrait },
   )
 }
 
@@ -370,7 +439,10 @@ export async function exportFilmStripCrops(
   let saved = 0
 
   const nameOf = (index: number) => {
-    const name = uniqueFileName(used, cropExportName(items[index].name, t, opts.format))
+    const name = uniqueFileName(
+      used,
+      cropExportName(items[index].name, t, opts.format, items[index].view === 'vertical'),
+    )
     used.add(name)
     return name
   }

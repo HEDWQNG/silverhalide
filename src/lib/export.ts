@@ -6,11 +6,13 @@ import {
   withCameraSettings,
   withPerfSettings,
   withSquareSettings,
+  withStyleSettings,
 } from '../templates/geometry'
 import { getTemplate } from '../templates/presets'
 import { effectiveCameraSettings } from './cameraSettings'
 import { normToPixels } from './crop'
-import { canvasToBlob, loadRenderAssets, renderFramed } from './render'
+import { canvasToBlob, loadRenderAssets, renderFramedAsync } from './render'
+import { defaultStyleSettingsForTemplate, styleSeedFromId } from './filmStyle'
 import { saveOutput, tryShareBatchOnIosWeb, type SaveTarget } from './save'
 import { isIosWeb, isNativeApp } from './platform'
 import type { ImageItem } from '../store/useStore'
@@ -78,7 +80,11 @@ export function zipSuffix(items: ImageItem[]): string {
 export function itemTemplate(item: ImageItem): FilmTemplate {
   const t = orientTemplate(getTemplate(item.templateId), resolveOrientation(item.orientation, item.width, item.height))
   return withCameraSettings(
-    withPerfSettings(withSquareSettings(t, item.squareSettings), item.perfSettings),
+    withStyleSettings(
+      withPerfSettings(withSquareSettings(t, item.squareSettings), item.perfSettings),
+      item.styleSettings ?? defaultStyleSettingsForTemplate(item.templateId),
+      styleSeedFromId(item.id),
+    ),
     effectiveCameraSettings(item),
   )
 }
@@ -100,16 +106,19 @@ async function renderFull(
   // 相机相框素材先于大图解码加载：加载失败直接抛中文错误，不白费一次解码；其他模板无素材立即返回
   const assets = await loadRenderAssets(template)
   if ('createImageBitmap' in window) {
+    let bmp: ImageBitmap | null = null
     try {
       // 显式应用 EXIF 方向，与 decodeSize/预览 <img> 一致
-      const bmp = await createImageBitmap(item.file, { imageOrientation: 'from-image' })
+      bmp = await createImageBitmap(item.file, { imageOrientation: 'from-image' })
+    } catch {
+      // 该格式 createImageBitmap 无法解码（如 SVG）时回退到 <img>，与 decodeSize 行为一致
+    }
+    if (bmp) {
       try {
-        return renderFramed(bmp, crop, template, { scale, cameraImage: assets.cameraImage })
+        return await renderFramedAsync(bmp, crop, template, { scale, cameraImage: assets.cameraImage })
       } finally {
         bmp.close()
       }
-    } catch {
-      // 该格式 createImageBitmap 无法解码（如 SVG）时回退到 <img>，与 decodeSize 行为一致
     }
   }
   // 独立 objectURL：不依赖 item.url（导出期间缩略图移除会撤销它）
@@ -121,7 +130,7 @@ async function renderFull(
       el.onerror = () => reject(new Error('图片加载失败'))
       el.src = url
     })
-    return renderFramed(img, crop, template, { scale, cameraImage: assets.cameraImage })
+    return await renderFramedAsync(img, crop, template, { scale, cameraImage: assets.cameraImage })
   } finally {
     URL.revokeObjectURL(url)
   }
@@ -160,18 +169,30 @@ export async function exportAll(
   items: ImageItem[],
   opts: ExportOptions,
   onProgress: (done: number, total: number) => void,
+  onItemError?: (index: number, reason: string) => void,
 ): Promise<SaveTarget> {
   const ready = readyItems(items)
   const zip = new JSZip()
   const used = new Set<string>()
+  let saved = 0
+  let firstReason = ''
   for (let i = 0; i < ready.length; i++) {
-    const t = itemTemplate(ready[i])
-    const blob = await renderBlob(ready[i], t, opts)
-    const name = uniqueFileName(used, outName(ready[i], t, opts.format))
-    used.add(name)
-    zip.file(name, blob)
+    try {
+      const t = itemTemplate(ready[i])
+      const blob = await renderBlob(ready[i], t, opts)
+      const name = uniqueFileName(used, outName(ready[i], t, opts.format))
+      used.add(name)
+      zip.file(name, blob)
+      saved += 1
+    } catch (e) {
+      // 单张失败（如风格化失败）：记录序号与原因后继续其余张
+      const reason = e instanceof Error ? e.message : String(e)
+      if (!firstReason) firstReason = reason
+      onItemError?.(i, reason)
+    }
     onProgress(i + 1, ready.length)
   }
+  if (!saved) throw new Error(`批量导出失败：${firstReason || '没有可导出的图片'}`)
   const zipBlob = await zip.generateAsync({ type: 'blob' })
   return saveOutput(zipBlob, `silverhalide_${zipSuffix(ready)}_${Date.now()}.zip`)
 }
@@ -213,21 +234,32 @@ export async function exportAllToDirectory(
   dir: FileSystemDirectoryHandle,
   opts: ExportOptions,
   onProgress: (done: number, total: number) => void,
+  onItemError?: (index: number, reason: string) => void,
 ): Promise<void> {
   const ready = readyItems(items)
   const used = new Set<string>()
+  let saved = 0
+  let firstReason = ''
   for (let i = 0; i < ready.length; i++) {
-    const t = itemTemplate(ready[i])
-    const blob = await renderBlob(ready[i], t, opts)
-    const name = uniqueFileName(used, outName(ready[i], t, opts.format))
-    used.add(name)
-    // 同名已存在时 create:true 取回原句柄，createWritable 默认截断覆盖
-    const handle = await dir.getFileHandle(name, { create: true })
-    const writable = await handle.createWritable()
-    await writable.write(blob)
-    await writable.close()
+    try {
+      const t = itemTemplate(ready[i])
+      const blob = await renderBlob(ready[i], t, opts)
+      const name = uniqueFileName(used, outName(ready[i], t, opts.format))
+      used.add(name)
+      // 同名已存在时 create:true 取回原句柄，createWritable 默认截断覆盖
+      const handle = await dir.getFileHandle(name, { create: true })
+      const writable = await handle.createWritable()
+      await writable.write(blob)
+      await writable.close()
+      saved += 1
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e)
+      if (!firstReason) firstReason = reason
+      onItemError?.(i, reason)
+    }
     onProgress(i + 1, ready.length)
   }
+  if (!saved) throw new Error(`批量导出失败：${firstReason || '没有可导出的图片'}`)
 }
 
 /**
@@ -239,43 +271,65 @@ export async function exportAllPerImage(
   items: ImageItem[],
   opts: ExportOptions,
   onProgress: (done: number, total: number) => void,
+  onItemError?: (index: number, reason: string) => void,
 ): Promise<SaveTarget[]> {
   const ready = readyItems(items)
   const used = new Set<string>()
   const targets: SaveTarget[] = []
+  let firstReason = ''
+  const noteError = (index: number, e: unknown) => {
+    const reason = e instanceof Error ? e.message : String(e)
+    if (!firstReason) firstReason = reason
+    onItemError?.(index, reason)
+  }
 
   // iPhone / iPad Safari & PWA：先全部渲染，再一次性拉起分享面板「存储 N 张图像」
   if (isIosWeb()) {
-    const rendered: Array<{ blob: Blob; name: string }> = []
+    const rendered: Array<{ index: number; blob: Blob; name: string }> = []
     for (let i = 0; i < ready.length; i++) {
-      const t = itemTemplate(ready[i])
-      const blob = await renderBlob(ready[i], t, opts)
-      const name = uniqueFileName(used, outName(ready[i], t, opts.format))
-      used.add(name)
-      rendered.push({ blob, name })
+      try {
+        const t = itemTemplate(ready[i])
+        const blob = await renderBlob(ready[i], t, opts)
+        const name = uniqueFileName(used, outName(ready[i], t, opts.format))
+        used.add(name)
+        rendered.push({ index: i, blob, name })
+      } catch (e) {
+        noteError(i, e)
+      }
       onProgress(i + 1, ready.length)
     }
+    if (!rendered.length) throw new Error(`批量导出失败：${firstReason || '没有可导出的图片'}`)
     if (await tryShareBatchOnIosWeb(rendered)) {
       return rendered.map(() => 'share')
     }
     for (let i = 0; i < rendered.length; i++) {
-      targets.push(await saveOutput(rendered[i].blob, rendered[i].name))
+      try {
+        targets.push(await saveOutput(rendered[i].blob, rendered[i].name))
+      } catch (e) {
+        noteError(rendered[i].index, e)
+      }
       if (i < rendered.length - 1) await new Promise((r) => setTimeout(r, DOWNLOAD_GAP_MS))
     }
+    if (!targets.length) throw new Error(`批量导出失败：${firstReason || '没有可导出的图片'}`)
     return targets
   }
 
   // 下载间隔只对浏览器有意义；原生壳逐张写相册不需要留间隔
   const gap = isNativeApp() ? 0 : DOWNLOAD_GAP_MS
   for (let i = 0; i < ready.length; i++) {
-    const t = itemTemplate(ready[i])
-    const blob = await renderBlob(ready[i], t, opts)
-    const name = uniqueFileName(used, outName(ready[i], t, opts.format))
-    used.add(name)
-    targets.push(await saveOutput(blob, name))
+    try {
+      const t = itemTemplate(ready[i])
+      const blob = await renderBlob(ready[i], t, opts)
+      const name = uniqueFileName(used, outName(ready[i], t, opts.format))
+      used.add(name)
+      targets.push(await saveOutput(blob, name))
+    } catch (e) {
+      noteError(i, e)
+    }
     onProgress(i + 1, ready.length)
     // 连续触发下载：留出浏览器处理间隔，降低被批量下载策略合并/丢弃的概率
     if (gap && i < ready.length - 1) await new Promise((r) => setTimeout(r, gap))
   }
+  if (!targets.length) throw new Error(`批量导出失败：${firstReason || '没有可导出的图片'}`)
   return targets
 }

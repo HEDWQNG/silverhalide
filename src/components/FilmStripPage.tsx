@@ -7,10 +7,12 @@ import {
   cropPreviewDensity,
   cropStageRects,
   cropWindow,
+  effectiveStripTemplate,
   renderStripWindow,
   stripGeometry,
   stripWindowLayout,
   type StripRenderImage,
+  type StripView,
 } from '../lib/filmStrip'
 import {
   cropExportPlan,
@@ -21,21 +23,76 @@ import {
   type StripExportProgress,
 } from '../lib/filmStripExport'
 import { canPickDirectory, needsDirectoryPicker, pickDirectory } from '../lib/export'
+import { EDGE_SIMULATION_STYLE, styleSettingsEqual } from '../lib/filmStyle'
 import { isMobileUi } from '../lib/platform'
 import { DEFAULT_JPEG_QUALITY, MIN_JPEG_QUALITY } from '../lib/render'
 import { saveTargetMessage } from '../lib/save'
+import type { PerfStyleId, StyleSettings } from '../templates/types'
 import { FILM_135_STRIP } from '../templates/presets'
 import { getSelectedIndex, useFilmStripStore } from '../store/filmStrip'
+import { ClearPhotosButton } from './ClearPhotosButton'
 import { CollageStage } from './CollageStage'
 import { FilmStripPreview } from './FilmStripPreview'
 import { LoadingOverlay } from './LoadingOverlay'
 import { SortableThumbStrip } from './SortableThumbStrip'
+import { StyleSettings as StyleSettingsPanel } from './StyleSettings'
+import { TwoOptionToggle } from './TwoOptionToggle'
 
 /** 画幅宽度（mm）：两侧保留宽度的毫米换算用 */
 const IMAGE_W_MM = stripGeometry(FILM_135_STRIP).imageW
 
+const PERF_STYLE_OPTIONS: ReadonlyArray<{ value: '1' | '2'; label: string }> = [
+  { value: '1', label: '样式1' },
+  { value: '2', label: '样式2' },
+]
+
+const VIEW_OPTIONS: ReadonlyArray<{ value: StripView; label: string }> = [
+  { value: 'horizontal', label: '横视图' },
+  { value: 'vertical', label: '竖视图' },
+]
+
 /** 页面本地的忙状态：空串 = 空闲；三种导出互斥 */
 type StripBusy = '' | 'export-strip' | 'export-crop' | 'export-crops'
+
+interface ApplyStyleToOthersProps {
+  itemId: string
+  count: number
+  disabled: boolean
+}
+
+/**
+ * 「应用至其他图片」：只把当前图的风格化设置快照套到其余图片，不动视图、取景与顺序。
+ * 回执只在当前图的相关设置没再变动时显示；调用方按图片 id 挂载，切换图片即重新挂载。
+ */
+function ApplyStyleToOthers({ itemId, count, disabled }: ApplyStyleToOthersProps) {
+  const applyStyleToOthers = useFilmStripStore((s) => s.applyStyleToOthers)
+  const styleSettings = useFilmStripStore((s) => s.items.find((i) => i.id === itemId)?.styleSettings)
+  const [applied, setApplied] = useState<{ count: number; styleSettings?: StyleSettings } | null>(null)
+  const unchanged = !!applied && styleSettingsEqual(applied.styleSettings, styleSettings)
+  const receipt = unchanged ? `已套用到其他 ${applied.count} 张图片` : ''
+  const otherCount = Math.max(0, count - 1)
+  return (
+    <div className="panel__actions">
+      <button
+        type="button"
+        className="btn btn--small"
+        disabled={disabled || otherCount === 0}
+        title="把当前图片的风格化设置套用到其余全部图片，不同步横竖视图、取景与顺序"
+        onClick={() => {
+          setApplied({
+            count: applyStyleToOthers(itemId),
+            ...(styleSettings ? { styleSettings: { ...styleSettings } } : {}),
+          })
+        }}
+      >
+        应用至其他图片
+      </button>
+      <span className="panel__actions-note" role="status">
+        {receipt || (otherCount === 0 ? '没有其他图片' : '只同步风格化设置')}
+      </span>
+    </div>
+  )
+}
 
 interface FilmStripPageProps {
   onBack: () => void
@@ -62,12 +119,22 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
   const setSettings = useFilmStripStore((s) => s.setSettings)
   const setItemTransform = useFilmStripStore((s) => s.setItemTransform)
   const resetItemTransform = useFilmStripStore((s) => s.resetItemTransform)
+  const setItemView = useFilmStripStore((s) => s.setItemView)
+  const setItemStyleSettings = useFilmStripStore((s) => s.setItemStyleSettings)
+  const setEdgeSimulationAll = useFilmStripStore((s) => s.setEdgeSimulationAll)
+  const clearAll = useFilmStripStore((s) => s.clearAll)
+
+  // 有效片条模板：整条设置的齿孔样式在这里物化成模板，两个预览与三种导出统一使用
+  const template = useMemo(() => effectiveStripTemplate(settings), [settings.perfStyle])
 
   // 离开编辑页：放掉缓存的画幅边缘遮罩（预览与导出共用的小画布，最多留 6 张）
   useEffect(() => () => clearFrameEdgeMasks(), [])
 
   const addInputRef = useRef<HTMLInputElement>(null)
   const selectedIndex = getSelectedIndex(items, selectedId)
+  const selectedItem = selectedIndex >= 0 ? items[selectedIndex] : null
+  // 整条胶片边缘仿真：与齿孔样式同级的整条开关；所有画幅同开同关（默认打开）
+  const edgeSimulationOn = items.length > 0 && items.every((i) => i.styleSettings?.edgeSimulation !== false)
 
   // 导出：格式 / 画质同现有导出条；busy 与进度放页面本地
   const [format, setFormat] = useState<'jpeg' | 'png'>('jpeg')
@@ -82,11 +149,67 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
   const [stripPainted, setStripPainted] = useState(false)
   const [cropPainted, setCropPainted] = useState(false)
   const [cropDecodeError, setCropDecodeError] = useState('')
+  // 两个预览的风格化失败提示（保留未风格化画面并带原因，不中断编辑）
+  const [stripStyleError, setStripStyleError] = useState('')
+  const [cropStyleError, setCropStyleError] = useState('')
+  const cropStyleErrorRef = useRef('')
+  const reportCropStyleError = useCallback((message: string) => {
+    if (cropStyleErrorRef.current === message) return
+    cropStyleErrorRef.current = message
+    setCropStyleError(message)
+  }, [])
   // 编辑页内「+ 加图」的导入中：缩略图条盖遮罩并禁用，期间不能再发起加图
   const [adding, setAdding] = useState(false)
   // 包一层：回调不带参数，不能把 setState 直接交给调用方（会被传入 undefined）
   const onStripFirstPaint = useCallback(() => setStripPainted(true), [])
   const onCropPainted = useCallback(() => setCropPainted(true), [])
+
+  // 连续手势（拖动 / 捏合 / 滚轮缩放）进行中先不套风格化：在传给舞台的取景回调上打标记并起计时，
+  // 停稳约 150ms 后清掉标记触发一次完整渲染（CollageStage 本身不改）。
+  const [cropInteracting, setCropInteracting] = useState(false)
+  const cropSettleTimerRef = useRef<number | null>(null)
+  const noteCropInteraction = useCallback(() => {
+    setCropInteracting(true)
+    if (cropSettleTimerRef.current !== null) window.clearTimeout(cropSettleTimerRef.current)
+    cropSettleTimerRef.current = window.setTimeout(() => {
+      cropSettleTimerRef.current = null
+      setCropInteracting(false)
+    }, 150)
+  }, [])
+  const settleCropStyleNow = useCallback(() => {
+    if (cropSettleTimerRef.current !== null) {
+      window.clearTimeout(cropSettleTimerRef.current)
+      cropSettleTimerRef.current = null
+    }
+    setCropInteracting(false)
+  }, [])
+  useEffect(
+    () => () => {
+      if (cropSettleTimerRef.current !== null) window.clearTimeout(cropSettleTimerRef.current)
+    },
+    [],
+  )
+  const onCropTransformChange = useCallback(
+    (id: string, patch: Parameters<typeof setItemTransform>[1]) => {
+      noteCropInteraction()
+      setItemTransform(id, patch)
+    },
+    [noteCropInteraction, setItemTransform],
+  )
+  const onCropResetTransform = useCallback(
+    (id: string) => {
+      noteCropInteraction()
+      resetItemTransform(id)
+    },
+    [noteCropInteraction, resetItemTransform],
+  )
+  const selectItemSettled = useCallback(
+    (id: string) => {
+      settleCropStyleNow()
+      selectItem(id)
+    },
+    [settleCropStyleNow, selectItem],
+  )
 
   // 安卓返回键：导出中不离开页面
   const busyRef = useRef(busy)
@@ -103,9 +226,9 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
   const cropWin = useMemo(
     () =>
       selectedIndex >= 0
-        ? cropWindow(selectedIndex, items.length, settings.retainPct, settings.loop, FILM_135_STRIP)
+        ? cropWindow(selectedIndex, items.length, settings.retainPct, settings.loop, template)
         : null,
-    [selectedIndex, items.length, settings.retainPct, settings.loop],
+    [selectedIndex, items.length, settings.retainPct, settings.loop, template],
   )
   // 窗口变了（选中 / 增删 / 首尾相连）就清掉上一次的解码失败提示：新窗口里未必还有那张图
   useEffect(() => {
@@ -138,32 +261,65 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
   const renderCropCanvas = useCallback(
     (sources: HTMLImageElement[]) => {
       if (!cropWin) return { canvas: document.createElement('canvas'), rects: [] }
-      const images: (StripRenderImage | undefined)[] = []
-      cropWin.frames.forEach((frame, position) => {
-        const item = items[frame.index]
-        const source = sources[position]
-        if (item && source) {
-          images[frame.index] = { source, srcW: item.width, srcH: item.height, transform: item.transform }
+      const build = (withStyle: boolean) => {
+        const images: (StripRenderImage | undefined)[] = []
+        cropWin.frames.forEach((frame, position) => {
+          const item = items[frame.index]
+          const source = sources[position]
+          if (item && source) {
+            images[frame.index] = {
+              source,
+              srcW: item.width,
+              srcH: item.height,
+              transform: item.transform,
+              view: item.view,
+              id: item.id,
+              ...(withStyle ? { styleSettings: item.styleSettings } : {}),
+            }
+          }
+        })
+        // 预览长边 1200px；命中区只有中间画幅，两侧露边不响应手势
+        const density = cropPreviewDensity(cropWin)
+        return {
+          canvas: renderStripWindow(cropWin, density, images, template),
+          rects: cropStageRects(cropWin, stripWindowLayout(cropWin, density, template)),
         }
-      })
-      // 预览长边 1200px；命中区只有中间画幅，两侧露边不响应手势
-      const density = cropPreviewDensity(cropWin)
-      return {
-        canvas: renderStripWindow(cropWin, density, images, FILM_135_STRIP),
-        rects: cropStageRects(cropWin, stripWindowLayout(cropWin, density, FILM_135_STRIP)),
+      }
+      if (cropInteracting) {
+        // 连续手势进行中：先出未风格化画面（与今天同速），停稳后由计时器触发完整渲染
+        return build(false)
+      }
+      try {
+        const out = build(true)
+        reportCropStyleError('')
+        return out
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e)
+        if (!message.startsWith('风格化失败')) throw e
+        // 风格化失败：保留未风格化画面并带原因提示，不中断编辑
+        reportCropStyleError(message)
+        return build(false)
       }
     },
-    [cropWin, items],
+    [cropWin, items, template, cropInteracting, reportCropStyleError],
   )
 
   // 两种导出的预计尺寸 = 降档序列的首档
   const stripEstimate = useMemo(
-    () => (items.length > 0 ? stripExportPlan(items, FILM_135_STRIP).steps[0] : null),
-    [items],
+    () => (items.length > 0 ? stripExportPlan(items, template).steps[0] : null),
+    [items, template],
   )
   const cropEstimate = useMemo(
-    () => (selectedIndex >= 0 ? cropExportPlan(items, selectedIndex, settings, FILM_135_STRIP).steps[0] : null),
-    [items, selectedIndex, settings],
+    () => {
+      if (selectedIndex < 0) return null
+      const step = cropExportPlan(items, selectedIndex, settings, template).steps[0]
+      if (!step) return null
+      // 竖视图截取图导出时会整张逆时针转回竖图：导出条显示旋转后的预计宽高
+      return items[selectedIndex]?.view === 'vertical'
+        ? { ...step, width: step.height, height: step.width }
+        : step
+    },
+    [items, selectedIndex, settings, template],
   )
 
   const canExport = busy === '' && items.length >= MIN_STRIP_PHOTOS
@@ -181,8 +337,8 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
     try {
       const outcome =
         kind === 'export-strip'
-          ? await exportFilmStrip(snapshot, FILM_135_STRIP, { format, quality, onProgress: setProgress })
-          : await exportFilmStripCrop(snapshot, snapshotIndex, snapshotSettings, FILM_135_STRIP, {
+          ? await exportFilmStrip(snapshot, template, { format, quality, onProgress: setProgress })
+          : await exportFilmStripCrop(snapshot, snapshotIndex, snapshotSettings, template, {
               format,
               quality,
               onProgress: setProgress,
@@ -223,7 +379,7 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
     setExportNotice('')
     setExportError('')
     try {
-      const outcome = await exportFilmStripCrops(snapshot, snapshotSettings, FILM_135_STRIP, {
+      const outcome = await exportFilmStripCrops(snapshot, snapshotSettings, template, {
         format,
         quality,
         directory: dir,
@@ -267,7 +423,7 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
   return (
     <div className="app strip-page" aria-busy={busy !== '' || undefined}>
       <header className="header">
-        <h1 className="header__title">Silverhalide · 胶片条：{items.length} 张</h1>
+        <h1 className="header__title">Silverhalide · 片条：{items.length} 张</h1>
         <div className="header__controls">
           <button type="button" className="btn btn--small" onClick={onBack} disabled={busy !== ''}>
             返回入口
@@ -300,15 +456,29 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
       />
 
       <section className="panel collage-strip-panel strip-thumb-panel">
-        <div className="collage-strip-label">
-          照片顺序（胶片条上的帧序{selectedIndex >= 0 ? `，当前选中第 ${selectedIndex + 1} 张` : ''}）
+        <div className="collage-strip-label photo-list-head">
+          <span>照片顺序（片条上的帧序{selectedIndex >= 0 ? `，当前选中第 ${selectedIndex + 1} 张` : ''}）</span>
+          <ClearPhotosButton
+            count={items.length}
+            disabled={busy !== '' || adding}
+            onClear={() => {
+              settleCropStyleNow()
+              clearAll()
+            }}
+          />
         </div>
         <SortableThumbStrip
           items={items}
           selectedId={selectedId}
-          onSelect={selectItem}
-          onReorder={reorderItems}
-          onRemove={removeItem}
+          onSelect={selectItemSettled}
+          onReorder={(from, to) => {
+            settleCropStyleNow()
+            reorderItems(from, to)
+          }}
+          onRemove={(id) => {
+            settleCropStyleNow()
+            removeItem(id)
+          }}
           onAddClick={() => addInputRef.current?.click()}
           disabled={busy !== '' || adding}
         />
@@ -323,7 +493,7 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
       {storeNotice && <p className="cw-export-notice">{storeNotice}</p>}
 
       {items.length === 0 ? (
-        <p className="notice">胶片条里没有图片了：点「+ 加图」添加，或返回入口重新选择</p>
+        <p className="notice">片条里没有图片了：点「+ 加图」添加，或返回入口重新选择</p>
       ) : (
         <div className="editor strip-editor">
           {/* 预览区：上为拼接长图（固定片高、横向滚动），下为当前选中图的截取图 */}
@@ -335,12 +505,19 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
               <FilmStripPreview
                 items={items}
                 selectedId={selectedId}
-                onSelect={selectItem}
+                onSelect={selectItemSettled}
+                template={template}
                 disabled={busy !== ''}
                 onFirstPaint={onStripFirstPaint}
+                onStyleError={setStripStyleError}
               />
               {!stripPainted && <LoadingOverlay label="正在生成预览…" />}
             </div>
+            {stripStyleError && (
+              <p className="entry__error" role="alert">
+                {stripStyleError}
+              </p>
+            )}
 
             <div className="panel__head strip-preview-panel__crop-head">
               <h2 className="panel__title">
@@ -354,9 +531,9 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
                   selectedId={selectedId}
                   lockSwap
                   renderPreviewCanvas={renderCropCanvas}
-                  onSelect={selectItem}
-                  onTransformChange={setItemTransform}
-                  onResetTransform={resetItemTransform}
+                  onSelect={selectItemSettled}
+                  onTransformChange={onCropTransformChange}
+                  onResetTransform={onCropResetTransform}
                   onPainted={onCropPainted}
                   onDecodeError={onCropDecodeError}
                 />
@@ -370,6 +547,14 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
                 {cropDecodeError}
               </p>
             )}
+            {cropStyleError && (
+              <p className="entry__error" role="alert">
+                {cropStyleError}
+              </p>
+            )}
+            {selectedIndex >= 0 && items[selectedIndex]?.view === 'vertical' && (
+              <p className="panel__hint">当前为竖视图，导出截取图时会转回竖图</p>
+            )}
             <p className="panel__hint">
               点缩略图或长图里的格子切换当前选中图 · 在截取图中间画幅拖动可平移取景，双指/滚轮缩放，双击复位 ·
               两侧露出的相邻图只展示
@@ -377,6 +562,80 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
           </section>
 
           <div className="collage-side">
+            <section className="panel">
+              <div className="panel__head">
+                <h2 className="panel__title">齿孔</h2>
+              </div>
+              <div className="square-settings">
+                <div className="square-settings__row">
+                  <span className="square-settings__label">齿孔样式</span>
+                  <TwoOptionToggle
+                    value={String(settings.perfStyle)}
+                    options={PERF_STYLE_OPTIONS}
+                    onChange={(value) => {
+                      settleCropStyleNow()
+                      setSettings({ perfStyle: Number(value) as PerfStyleId })
+                    }}
+                    ariaLabel="齿孔样式"
+                    title="整条共用一个齿孔样式：样式1 为现有孔形，样式2 为圆角竖长孔；两种样式孔色一致"
+                    disabled={busy !== ''}
+                  />
+                </div>
+                <label className="square-settings__row">
+                  <span className="square-settings__label">胶片边缘仿真</span>
+                  <input
+                    type="checkbox"
+                    className="square-settings__check"
+                    checked={edgeSimulationOn}
+                    onChange={(e) => {
+                      settleCropStyleNow()
+                      setEdgeSimulationAll(e.target.checked)
+                    }}
+                    aria-label="胶片边缘仿真"
+                    disabled={busy !== ''}
+                  />
+                </label>
+              </div>
+            </section>
+
+            {selectedItem && (
+              <section className="panel">
+                <div className="panel__head">
+                  <h2 className="panel__title">当前图片 · 第 {selectedIndex + 1} 张</h2>
+                </div>
+                <div className="square-settings">
+                  <div className="square-settings__row">
+                    <span className="square-settings__label">视图</span>
+                    <TwoOptionToggle
+                      value={selectedItem.view}
+                      options={VIEW_OPTIONS}
+                      onChange={(value) => {
+                        settleCropStyleNow()
+                        setItemView(selectedItem.id, value)
+                      }}
+                      ariaLabel="视图"
+                      title="竖视图把照片顺时针转 90° 躺着放进画幅；切换视图会复位这张图的取景"
+                      disabled={busy !== ''}
+                    />
+                  </div>
+                </div>
+                <StyleSettingsPanel
+                  settings={selectedItem.styleSettings ?? EDGE_SIMULATION_STYLE}
+                  onChange={(patch) => {
+                    settleCropStyleNow()
+                    setItemStyleSettings(selectedItem.id, patch)
+                  }}
+                  disabled={busy !== ''}
+                />
+                <ApplyStyleToOthers
+                  key={selectedItem.id}
+                  itemId={selectedItem.id}
+                  count={items.length}
+                  disabled={busy !== ''}
+                />
+              </section>
+            )}
+
             <section className="panel">
               <div className="panel__head">
                 <h2 className="panel__title">截取图设置</h2>
@@ -391,7 +650,10 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
                     step={1}
                     value={settings.retainPct}
                     disabled={busy !== ''}
-                    onChange={(e) => setSettings({ retainPct: Number(e.target.value) })}
+                    onChange={(e) => {
+                      settleCropStyleNow()
+                      setSettings({ retainPct: Number(e.target.value) })
+                    }}
                   />
                   <span className="square-settings__value">{settings.retainPct}%</span>
                 </label>
@@ -404,7 +666,10 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
                     type="checkbox"
                     checked={settings.loop}
                     disabled={busy !== ''}
-                    onChange={(e) => setSettings({ loop: e.target.checked })}
+                    onChange={(e) => {
+                      settleCropStyleNow()
+                      setSettings({ loop: e.target.checked })
+                    }}
                   />
                   <span>首尾相连</span>
                   <span className="strip-check__note">首图左侧为尾图、尾图右侧为首图，只影响截取图</span>

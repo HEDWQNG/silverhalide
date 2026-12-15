@@ -1,5 +1,7 @@
-import { DropZone } from './DropZone'
+import { useState } from 'react'
+import { ClearPhotosButton } from './ClearPhotosButton'
 import { CropPanel, PreviewPanel } from './Editor'
+import { DropZone } from './DropZone'
 import { ExportBar } from './ExportBar'
 import { ThumbnailStrip } from './ThumbnailStrip'
 import { useSelectedItem, useStore } from '../store/useStore'
@@ -9,6 +11,8 @@ export function EditorPage({ onBack }: { onBack: () => void }) {
   const items = useStore((s) => s.items)
   const selected = useSelectedItem()
   const exporting = useStore((s) => s.exporting)
+  const clearAll = useStore((s) => s.clearAll)
+  const [singleExporting, setSingleExporting] = useState(false)
 
   return (
     <div className="app">
@@ -32,9 +36,17 @@ export function EditorPage({ onBack }: { onBack: () => void }) {
               <PreviewPanel />
             </main>
           )}
+          <div className="photo-list-head">
+            <span>已选择的照片（{items.length} 张）</span>
+            <ClearPhotosButton
+              count={items.length}
+              disabled={exporting !== null || singleExporting}
+              onClear={clearAll}
+            />
+          </div>
           <ThumbnailStrip />
           <DropZone compact />
-          <ExportBar />
+          <ExportBar onBusyChange={setSingleExporting} />
         </>
       )}
     </div>

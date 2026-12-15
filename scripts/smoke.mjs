@@ -372,7 +372,7 @@ const EXPECT_ENTRY = [
   { name: 'XPan 黑边', ratio: '65:24', frame: 67 / 26, file: 'sample4_xpan-normal.jpg' },
   // 135胶片条：独立编辑页，输出比例随张数与两侧保留宽度变化；
   // 示例成品图 = 用户提供的 8413×5880 原图，按用户要求原样使用（不缩放、不覆盖）
-  { name: '135胶片条', ratio: '动态比例', frame: 8413 / 5880, file: 'sample-film-135-strip.jpg', maxWidth: 8413, maxBytes: 3100 * 1024 },
+  { name: '135片条', ratio: '动态比例', frame: 8413 / 5880, file: 'sample-film-135-strip.jpg', maxWidth: 8413, maxBytes: 3100 * 1024 },
   // 大师边框1样例 = 用户提供的成品图静态直出（1080×1119，登记于 src/assets/samples，不过渲染管线）
   { name: '大师边框1', ratio: '1:1', frame: 1080 / 1119, file: 'sample5_square-line.jpg' },
   // 大师边框2样例 = 用户提供的成品图静态直出（1176×1080，无黑线）
@@ -1946,7 +1946,7 @@ const strip = await evalJS(`(async () => {
   }
   // 按卡片名点选：两列瀑布流下 DOM 顺序是列优先，下标不再对应视觉顺序
   const feed = async (files) => {
-    qa('.tpl-card').find((c) => c.querySelector('.tpl-card__name').textContent === '135胶片条').click()
+    qa('.tpl-card').find((c) => c.querySelector('.tpl-card__name').textContent === '135片条').click()
     const dt = new DataTransfer()
     for (const f of files) dt.items.add(f)
     input.files = dt.files
@@ -1979,8 +1979,8 @@ const strip = await evalJS(`(async () => {
   await poll(() => q('.tpl-grid'))
   const left = {
     onEntry: !!q('.tpl-grid') && !q('.strip-page'),
-    note: qa('.header__note').map((n) => n.textContent).find((t) => t.includes('胶片条')) ?? '',
-    resume: qa('.header button').map((b) => b.textContent).includes('继续胶片条'),
+    note: qa('.header__note').map((n) => n.textContent).find((t) => t.includes('片条')) ?? '',
+    resume: qa('.header button').map((b) => b.textContent).includes('继续片条'),
   }
   return { tooFew, entered, left }
 })()`)
@@ -1989,7 +1989,7 @@ if (!strip.tooFew.notice.includes('至少需要选择 3 张图片')) {
   fail(`胶片条卡片喂 2 张应提示「至少需要选择 3 张图片」，实际「${strip.tooFew.notice}」`)
 }
 if (!strip.entered.onStrip) fail('胶片条卡片喂 3 张应进入胶片条编辑页')
-if (!strip.entered.title.includes('胶片条：3 张')) fail(`胶片条页头应标 3 张，实际「${strip.entered.title}」`)
+if (!strip.entered.title.includes('片条：3 张')) fail(`片条页头应标 3 张，实际「${strip.entered.title}」`)
 if (strip.entered.thumbs !== 3) fail(`胶片条缩略图条应有 3 张，实际 ${strip.entered.thumbs} 张`)
 if (strip.entered.cells !== 3) fail(`拼接长图预览应有 3 格，实际 ${strip.entered.cells} 格`)
 if (strip.entered.selectedCells !== 1) fail(`长图预览应有且只有 1 格选中高亮，实际 ${strip.entered.selectedCells} 格`)
@@ -2011,12 +2011,585 @@ if (strip.entered.hitSlots !== 1) {
   fail(`截取图预览应只有中间画幅响应点击（两侧露边不响应），实际命中框 ${strip.entered.hitSlots} 个`)
 }
 if (!strip.left.onEntry) fail('胶片条页点「返回入口」应回到入口页')
-if (!strip.left.note.includes('胶片条：3 张图片')) fail(`入口页头应提示胶片条张数，实际「${strip.left.note}」`)
-if (!strip.left.resume) fail('入口页头应有「继续胶片条」按钮')
+if (!strip.left.note.includes('片条：3 张图片')) fail(`入口页头应提示片条张数，实际「${strip.left.note}」`)
+if (!strip.left.resume) fail('入口页头应有「继续片条」按钮')
 console.log(
-  `✓ 胶片条：喂 2 张留在入口（提示「${strip.tooFew.notice}」）；喂 3 张进入胶片条页（页头「${strip.entered.title}」、` +
-    `长图 3 格且 1 格选中、命中框只有中间画幅、预计尺寸 ${strip.entered.dims.join(' / ')}），三个导出按钮可用；返回入口可「继续胶片条」`,
+  `✓ 片条：喂 2 张留在入口（提示「${strip.tooFew.notice}」）；喂 3 张进入片条页（页头「${strip.entered.title}」、` +
+    `长图 3 格且 1 格选中、命中框只有中间画幅、预计尺寸 ${strip.entered.dims.join(' / ')}），三个导出按钮可用；返回入口可「继续片条」`,
 )
+
+// 11c) 编辑页：齿孔样式、风格化三个开关、应用至其他图片、清空（确认 / 取消 / 确认后回空状态）
+const editorUpgrade = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const poll = async (fn, timeout = 8000) => {
+    const t0 = performance.now()
+    while (performance.now() - t0 < timeout) {
+      const v = fn()
+      if (v) return v
+      await wait(50)
+    }
+    return null
+  }
+  const q = (s) => document.querySelector(s)
+  const qa = (s) => [...document.querySelectorAll(s)]
+  const headerBtn = (text) => qa('.header button').find((b) => b.textContent.trim() === text)
+  headerBtn('继续编辑').click()
+  await poll(() => q('.panel--crop'))
+  const sel = q('.panel__control--template select')
+  sel.value = 'film-135'
+  sel.dispatchEvent(new Event('change', { bubbles: true }))
+  await wait(500)
+  await poll(() => q('.preview-canvas') && q('.preview-canvas').width > 0)
+  const canvas = q('.preview-canvas')
+  let draws = 0
+  const proto = CanvasRenderingContext2D.prototype
+  const origDraw = proto.drawImage
+  proto.drawImage = function (...args) {
+    if (this.canvas === canvas) draws += 1
+    return origDraw.apply(this, args)
+  }
+  const restore = () => { proto.drawImage = origDraw }
+  const radios = (label) => qa('[role="radiogroup"][aria-label="' + label + '"] button[role="radio"]')
+  const styleRadiosBefore = radios('齿孔样式')
+  const styleInitial = styleRadiosBefore.map((r) => ({ text: r.textContent.trim(), checked: r.getAttribute('aria-checked') }))
+  const edgeInput = () => q('.panel--crop input[type=checkbox][aria-label="胶片边缘仿真"]')
+  const styleState = () => ({
+    edgeExists: !!edgeInput(),
+    edge: !!edgeInput()?.checked,
+    edgeInPerf: !!q('.panel--crop .square-settings input[type=checkbox][aria-label="胶片边缘仿真"]'),
+    edgeInStyle: !!q('.style-settings input[type=checkbox][aria-label="胶片边缘仿真"]'),
+    hdf: !!q('.style-settings input[type=checkbox][aria-label="HDF 高光"]')?.checked,
+    halation: !!q('.style-settings input[type=checkbox][aria-label="红晕"]')?.checked,
+    grain: !!q('.style-settings input[type=checkbox][aria-label="胶片颗粒"]')?.checked,
+  })
+  const film135Default = styleState()
+  const setTemplate = (id) => {
+    const s = q('.panel__control--template select')
+    s.value = id
+    s.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  let before = draws
+  setTemplate('film-135-normal')
+  await poll(() => {
+    const st = styleState()
+    return st.edgeExists && st.edge && !st.hdf && !st.halation && !st.grain && draws > before && !q('.preview-error')
+  }, 8000)
+  const borderDefault = { state: styleState(), redraw: draws - before }
+  const edgeHintPresent = document.body.innerText.includes('画幅边缘轻微起伏')
+  before = draws
+  edgeInput().click()
+  await poll(() => {
+    const st = styleState()
+    return st.edgeExists && !st.edge && draws > before && !q('.preview-error')
+  }, 8000)
+  const edgeOff = { state: styleState(), redraw: draws - before }
+  before = draws
+  edgeInput().click()
+  await poll(() => {
+    const st = styleState()
+    return st.edgeExists && st.edge && draws > before && !q('.preview-error')
+  }, 8000)
+  const edgeOn = { state: styleState(), redraw: draws - before }
+  before = draws
+  setTemplate('film-135')
+  await poll(() => {
+    const st = styleState()
+    return !st.edgeExists && !st.hdf && !st.halation && !st.grain && draws > before
+  }, 8000)
+  const styleAfterTemplateRoundTrip = styleState()
+  const sliderSteps = {
+    style: qa('.style-settings input[type=range]').map((r) => ({ label: r.getAttribute('aria-label'), step: r.step })),
+    softness: q('input[aria-label="齿孔边缘柔化度百分比"]')?.step ?? '',
+  }
+  const styleRadios = radios('齿孔样式')
+  before = draws
+  styleRadios.find((r) => r.textContent.trim() === '样式2').click()
+  await poll(() => draws > before || q('.preview-error'))
+  const style2Redraw = draws - before
+  before = draws
+  styleRadios.find((r) => r.textContent.trim() === '样式1').click()
+  await poll(() => draws > before || q('.preview-error'))
+  const style1Redraw = draws - before
+
+  const switches = qa('.style-settings input[type=checkbox]:not([aria-label="胶片边缘仿真"])')
+  const switchInfo = switches.map((c) => ({ label: c.getAttribute('aria-label'), checked: c.checked }))
+  const hdf = switches.find((c) => c.getAttribute('aria-label') === 'HDF 高光')
+  const hdfSlider = q('input[aria-label="HDF 高光强度"]')
+  const sliderDisabledOff = hdfSlider.disabled
+  before = draws
+  hdf.click()
+  await poll(() => draws > before || q('.preview-error'))
+  const hdfRedraw = draws - before
+  const sliderDisabledOn = q('input[aria-label="HDF 高光强度"]').disabled
+  before = draws
+  const range = q('input[aria-label="HDF 高光强度"]')
+  // 绕过 React 值跟踪：原生 setter 写值后派发 input
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(range, '70')
+  range.dispatchEvent(new Event('input', { bubbles: true }))
+  await poll(() => draws > before || q('.preview-error'))
+  const sliderRedraw = draws - before
+  const sliderReadout = q('.style-settings__value')?.textContent ?? ''
+  before = draws
+  switches.find((c) => c.getAttribute('aria-label') === '胶片颗粒').click()
+  await poll(() => draws > before || q('.preview-error'))
+  const grainRedraw = draws - before
+  const grainReadouts = qa('.style-settings__value').slice(2).map((n) => n.textContent)
+
+  const otherCount = qa('.thumb').length - 1
+  const apply = qa('.panel__actions button').find((b) => b.textContent.trim() === '应用至其他图片')
+  apply.click()
+  await wait(60)
+  const applyReceipt = q('.panel__actions-note[role="status"]')?.textContent ?? ''
+  const errAfterStyle = q('.preview-error')?.textContent ?? ''
+
+  const clearBtn = qa('button').find((b) => b.textContent.trim() === '清空')
+  const beforeClear = qa('.thumb').length
+  clearBtn.click()
+  await poll(() => q('.confirm-dialog'))
+  const dialogMessage = q('.confirm-dialog__message')?.textContent ?? ''
+  const dialogHasDontAsk = qa('.confirm-dialog input[type=checkbox]').length
+  const focusOnCancel = document.activeElement?.textContent?.trim() === '取消'
+  q('.confirm-dialog__actions .btn:not(.btn--primary)').click()
+  await poll(() => !q('.confirm-dialog'))
+  const afterCancel = qa('.thumb').length
+  qa('button').find((b) => b.textContent.trim() === '清空').click()
+  await poll(() => q('.confirm-dialog'))
+  q('.confirm-dialog .btn--primary').click()
+  await poll(() => q('.dropzone') && qa('.thumb').length === 0)
+  const emptyAfterClear = !!q('.dropzone') && qa('.thumb').length === 0
+  restore()
+  headerBtn('返回入口').click()
+  await poll(() => q('.tpl-grid'))
+  const entryButtons = qa('.header button').map((b) => b.textContent.trim())
+  return {
+    hasCanvas: !!canvas,
+    styleInitial,
+    film135Default,
+    borderDefault,
+    edgeHintPresent,
+    edgeOff,
+    edgeOn,
+    styleAfterTemplateRoundTrip,
+    sliderSteps,
+    style2Redraw,
+    style1Redraw,
+    switchInfo,
+    sliderDisabledOff,
+    sliderDisabledOn,
+    hdfRedraw,
+    sliderRedraw,
+    sliderReadout,
+    grainReadouts,
+    grainRedraw,
+    errAfterStyle,
+    applyReceipt,
+    otherCount,
+    dialogMessage,
+    dialogHasDontAsk,
+    focusOnCancel,
+    beforeClear,
+    afterCancel,
+    emptyAfterClear,
+    entryButtons,
+  }
+})()`)
+if (!editorUpgrade.hasCanvas) fail('编辑页切换 film-135 后应存在预览画布')
+if (editorUpgrade.styleInitial.length !== 2 || editorUpgrade.styleInitial[0].text !== '样式1' || editorUpgrade.styleInitial[0].checked !== 'true' || editorUpgrade.styleInitial[1].text !== '样式2') {
+  fail(`编辑页应显示齿孔样式 1 / 2 且默认样式1，实际 ${JSON.stringify(editorUpgrade.styleInitial)}`)
+}
+if (!(editorUpgrade.style2Redraw > 0) || !(editorUpgrade.style1Redraw > 0)) {
+  fail(`编辑页切换齿孔样式后应重绘预览，实际 样式2 +${editorUpgrade.style2Redraw} / 样式1 +${editorUpgrade.style1Redraw}`)
+}
+if (editorUpgrade.film135Default.edgeExists || editorUpgrade.film135Default.edge || editorUpgrade.film135Default.hdf || editorUpgrade.film135Default.halation || editorUpgrade.film135Default.grain) {
+  fail(`135 全孔不应出现边缘仿真开关或默认风格化，实际 ${JSON.stringify(editorUpgrade.film135Default)}`)
+}
+if (!editorUpgrade.borderDefault.state.edge || !editorUpgrade.borderDefault.state.edgeExists || editorUpgrade.borderDefault.state.hdf || editorUpgrade.borderDefault.state.halation || editorUpgrade.borderDefault.state.grain || !(editorUpgrade.borderDefault.redraw > 0)) {
+  fail(`135 黑边应默认打开「胶片边缘仿真」（颜色开关仍关）并因此重绘，实际 ${JSON.stringify(editorUpgrade.borderDefault)}`)
+}
+if (!editorUpgrade.borderDefault.state.edgeInPerf || editorUpgrade.borderDefault.state.edgeInStyle) {
+  fail(`编辑页「胶片边缘仿真」应与齿孔样式同级（齿孔设置区），不在风格化面板，实际 ${JSON.stringify(editorUpgrade.borderDefault.state)}`)
+}
+if (editorUpgrade.edgeHintPresent) fail('「胶片边缘仿真」开关的说明文案应已取消')
+if (editorUpgrade.edgeOff.state.edge || !(editorUpgrade.edgeOff.redraw > 0)) {
+  fail(`关闭 135 黑边「胶片边缘仿真」后开关应关闭并重绘，实际 ${JSON.stringify(editorUpgrade.edgeOff)}`)
+}
+if (!editorUpgrade.edgeOn.state.edge || !(editorUpgrade.edgeOn.redraw > 0)) {
+  fail(`重新打开 135 黑边「胶片边缘仿真」后应重绘，实际 ${JSON.stringify(editorUpgrade.edgeOn)}`)
+}
+if (editorUpgrade.styleAfterTemplateRoundTrip.edgeExists || editorUpgrade.styleAfterTemplateRoundTrip.edge || editorUpgrade.styleAfterTemplateRoundTrip.hdf) {
+  fail(`切回 135 全孔后不应出现边缘仿真开关或保留默认风格化，实际 ${JSON.stringify(editorUpgrade.styleAfterTemplateRoundTrip)}`)
+}
+const stepProblems = editorUpgrade.sliderSteps.style.filter((s) => s.step !== '5')
+if (editorUpgrade.sliderSteps.style.length !== 4 || stepProblems.length || editorUpgrade.sliderSteps.softness !== '5') {
+  fail(`风格化 / 齿孔柔化滑块 step 应全为 5，实际 ${JSON.stringify(editorUpgrade.sliderSteps)}`)
+}
+if (editorUpgrade.switchInfo.length !== 3 || editorUpgrade.switchInfo.some((s) => s.checked)) {
+  fail(`编辑页应有三个默认关闭的风格化开关，实际 ${JSON.stringify(editorUpgrade.switchInfo)}`)
+}
+if (!editorUpgrade.sliderDisabledOff || editorUpgrade.sliderDisabledOn) {
+  fail(`HDF 强度滑块应默认禁用、打开开关后可用，实际 off=${editorUpgrade.sliderDisabledOff} on=${editorUpgrade.sliderDisabledOn}`)
+}
+if (!(editorUpgrade.hdfRedraw > 0) || !(editorUpgrade.grainRedraw > 0) || !(editorUpgrade.sliderRedraw > 0)) {
+  fail(`风格化开关 / 滑块应触发预览重绘，实际 HDF +${editorUpgrade.hdfRedraw} 颗粒 +${editorUpgrade.grainRedraw} 滑块 +${editorUpgrade.sliderRedraw}`)
+}
+if (editorUpgrade.sliderReadout !== '70%') fail(`HDF 强度读数应为 70%，实际「${editorUpgrade.sliderReadout}」`)
+if (editorUpgrade.grainReadouts.join(',') !== '30,30') {
+  fail(`胶片颗粒粗细 / 强度默认读数应为 30 / 30，实际 ${JSON.stringify(editorUpgrade.grainReadouts)}`)
+}
+if (editorUpgrade.errAfterStyle) fail(`风格化预览不应报错：「${editorUpgrade.errAfterStyle}」`)
+if (!editorUpgrade.applyReceipt.includes('已套用到其他 ' + editorUpgrade.otherCount + ' 张图片')) {
+  fail(`编辑页「应用至其他图片」应显示回执，实际「${editorUpgrade.applyReceipt}」`)
+}
+if (!editorUpgrade.dialogMessage.includes('清空后将移除全部 ' + editorUpgrade.beforeClear + ' 张图片') || editorUpgrade.dialogHasDontAsk !== 0 || !editorUpgrade.focusOnCancel) {
+  fail(`清空确认框文案 / 无「以后不再提示」/ 焦点在取消 不符合预期：${JSON.stringify(editorUpgrade)}`)
+}
+if (editorUpgrade.afterCancel !== editorUpgrade.beforeClear) fail('清空确认框点取消后不应减少照片')
+if (!editorUpgrade.emptyAfterClear) fail('编辑页确认清空后应回到空状态')
+if (editorUpgrade.entryButtons.includes('继续编辑')) fail('编辑页清空后入口页不应再出现「继续编辑」')
+console.log(
+  `✓ 编辑页：齿孔样式 1/2 切换重绘预览；风格化三开关默认关，HDF 强度滑块关闭时禁用、打开可用，开关/滑块重绘；` +
+    `应用至其他图片回执「${editorUpgrade.applyReceipt}」；清空确认框（无「以后不再提示」、焦点取消、取消不减、确认回空状态）`,
+)
+
+// 11d) 片条页：齿孔样式整条生效、竖图默认竖视图 / 切回横视图、两个预览风格化、应用至其他图片、清空
+const stripUpgrade = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const poll = async (fn, timeout = 12000) => {
+    const t0 = performance.now()
+    while (performance.now() - t0 < timeout) {
+      const v = fn()
+      if (v) return v
+      await wait(50)
+    }
+    return null
+  }
+  const q = (s) => document.querySelector(s)
+  const qa = (s) => [...document.querySelectorAll(s)]
+  qa('.header button').find((b) => b.textContent.trim() === '继续片条').click()
+  await poll(() => q('.strip-page'))
+  await poll(() => q('.strip-page') && q('.strip-cell') && !q('.loading-overlay'), 15000)
+  const panelTitles = qa('.strip-page .collage-side .panel__title').map((n) => n.textContent.trim())
+  const styleRadios = qa('.strip-page [role="radiogroup"][aria-label="齿孔样式"] button[role="radio"]')
+  const styleInitial = styleRadios.map((r) => ({ text: r.textContent.trim(), checked: r.getAttribute('aria-checked') }))
+  const viewRadios = () => qa('.strip-page [role="radiogroup"][aria-label="视图"] button[role="radio"]')
+  const checkedView = () => viewRadios().find((r) => r.getAttribute('aria-checked') === 'true')?.textContent.trim() ?? ''
+  const count0 = qa('.strip-page .thumb').length
+  const viewBefore = checkedView()
+
+  // 加一张竖图（600×900）并选中它
+  const input = q('.strip-page input[type=file]')
+  const c = document.createElement('canvas')
+  c.width = 600; c.height = 900
+  const x = c.getContext('2d')
+  x.fillStyle = '#20262e'; x.fillRect(0, 0, 600, 900)
+  x.fillStyle = '#ffffff'; x.fillRect(220, 120, 160, 240)
+  x.fillStyle = '#e8b04b'; x.fillRect(100, 500, 400, 160)
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+  const dt = new DataTransfer()
+  dt.items.add(new File([blob], 'strip-vertical.png', { type: 'image/png' }))
+  input.files = dt.files
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  await poll(() => qa('.strip-page .thumb').length === count0 + 1, 15000)
+  // 可排序缩略图用 Pointer 事件点选；这里用键盘 Enter（同一 onSelect 入口）稳定选中新加的竖图
+  const newThumb = qa('.strip-page .thumb')[count0]
+  newThumb.focus()
+  newThumb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await poll(() => checkedView() === '竖视图')
+  const viewAfterAdd = checkedView()
+  const hintVertical = qa('.strip-page p').some((p) => p.textContent.includes('当前为竖视图，导出截取图时会转回竖图'))
+  await wait(500)
+
+  const stage = q('.strip-page .collage-stage__canvas')
+  const cell = q('.strip-cell.is-selected canvas')
+  let stageDraws = 0
+  let cellDraws = 0
+  const proto = CanvasRenderingContext2D.prototype
+  const origDraw = proto.drawImage
+  proto.drawImage = function (...args) {
+    if (this.canvas === stage) stageDraws += 1
+    if (this.canvas === cell) cellDraws += 1
+    return origDraw.apply(this, args)
+  }
+  const restore = () => { proto.drawImage = origDraw }
+  const resetCounts = () => { stageDraws = 0; cellDraws = 0 }
+
+  resetCounts()
+  viewRadios().find((r) => r.textContent.trim() === '横视图').click()
+  await poll(() => checkedView() === '横视图' && stageDraws > 0 && cellDraws > 0, 12000)
+  const horizontalRedraw = stageDraws > 0 && cellDraws > 0
+  const hintHorizontal = qa('.strip-page p').some((p) => p.textContent.includes('当前为竖视图，导出截取图时会转回竖图'))
+  resetCounts()
+  viewRadios().find((r) => r.textContent.trim() === '竖视图').click()
+  await poll(() => checkedView() === '竖视图' && stageDraws > 0 && cellDraws > 0, 12000)
+  const verticalRedraw = stageDraws > 0 && cellDraws > 0
+
+  await wait(400)
+  const edgeSwitch = () => q('.strip-page input[type=checkbox][aria-label="胶片边缘仿真"]')
+  const edgeSimDefault = edgeSwitch()?.checked ?? false
+  const edgeInHolesPanel = !!q('.strip-page .collage-side > .panel:first-child .square-settings input[type=checkbox][aria-label="胶片边缘仿真"]')
+  const edgeInStyle = !!q('.strip-page .style-settings input[type=checkbox][aria-label="胶片边缘仿真"]')
+  const edgeHintPresent = document.body.innerText.includes('画幅边缘轻微起伏')
+  const styleSwitchesDefault = ['HDF 高光', '红晕', '胶片颗粒'].map(
+    (label) => q('.strip-page .style-settings input[type=checkbox][aria-label="' + label + '"]')?.checked ?? false,
+  )
+  resetCounts()
+  const hdf = q('.strip-page .style-settings input[type=checkbox][aria-label="HDF 高光"]')
+  hdf.click()
+  await poll(() => stageDraws > 0 && cellDraws > 0, 12000)
+  const styleRedraw = { stage: stageDraws, cell: cellDraws }
+  await poll(() => !q('.strip-page .loading-overlay'), 5000)
+  const overlaysAfterStyle = qa('.strip-page .loading-overlay').length
+  await wait(400)
+  resetCounts()
+  edgeSwitch()?.click()
+  await poll(() => !edgeSwitch()?.checked && stageDraws > 0 && cellDraws > 0, 12000)
+  const edgeOffRedraw = { stage: stageDraws, cell: cellDraws }
+  await wait(300)
+  resetCounts()
+  edgeSwitch()?.click()
+  await poll(() => edgeSwitch()?.checked && stageDraws > 0 && cellDraws > 0, 12000)
+  const edgeOnRedraw = { stage: stageDraws, cell: cellDraws }
+  await wait(400)
+
+  resetCounts()
+  const apply = qa('.strip-page .panel__actions button').find((b) => b.textContent.trim() === '应用至其他图片')
+  const applyNoteBefore = q('.strip-page .panel__actions-note')?.textContent ?? ''
+  apply.click()
+  await wait(80)
+  const applyReceipt = q('.strip-page .panel__actions-note')?.textContent ?? ''
+  const applyCount = qa('.strip-page .thumb').length - 1
+
+  await wait(300)
+  resetCounts()
+  styleRadios.find((r) => r.textContent.trim() === '样式2').click()
+  await poll(() => stageDraws > 0 && cellDraws > 0, 12000)
+  const perfRedraw = { stage: stageDraws, cell: cellDraws }
+  const style2Checked = styleRadios.find((r) => r.textContent.trim() === '样式2').getAttribute('aria-checked')
+
+  const countBeforeClear = qa('.strip-page .thumb').length
+  const clearBtn = qa('.strip-page button').find((b) => b.textContent.trim() === '清空')
+  clearBtn.click()
+  await poll(() => q('.confirm-dialog'))
+  const dialogMessage = q('.confirm-dialog__message')?.textContent ?? ''
+  const dialogHasDontAsk = qa('.confirm-dialog input[type=checkbox]').length
+  const focusOnCancel = document.activeElement?.textContent?.trim() === '取消'
+  q('.confirm-dialog__actions .btn:not(.btn--primary)').click()
+  await poll(() => !q('.confirm-dialog'))
+  const countAfterCancel = qa('.strip-page .thumb').length
+  qa('.strip-page button').find((b) => b.textContent.trim() === '清空').click()
+  await poll(() => q('.confirm-dialog'))
+  q('.confirm-dialog .btn--primary').click()
+  await poll(() => qa('.strip-page .thumb').length === 0 && q('.strip-page .notice'))
+  const emptyText = q('.strip-page .notice')?.textContent ?? ''
+  const clearDisabled = qa('.strip-page button').find((b) => b.textContent.trim() === '清空')?.disabled ?? false
+  const titleAfterClear = q('.strip-page .header__title')?.textContent ?? ''
+  restore()
+  q('.strip-page .header button').click()
+  await poll(() => q('.tpl-grid'))
+  const bodyText = document.body.innerText
+  const entryButtons = qa('.header button').map((b) => b.textContent.trim())
+  return {
+    panelTitles,
+    styleInitial,
+    viewBefore,
+    viewAfterAdd,
+    hintVertical,
+    horizontalRedraw,
+    hintHorizontal,
+    verticalRedraw,
+    styleRedraw,
+    edgeSimDefault,
+    edgeInHolesPanel,
+    edgeInStyle,
+    edgeHintPresent,
+    styleSwitchesDefault,
+    edgeOffRedraw,
+    edgeOnRedraw,
+    overlaysAfterStyle,
+    applyNoteBefore,
+    applyReceipt,
+    applyCount,
+    perfRedraw,
+    style2Checked,
+    dialogMessage,
+    dialogHasDontAsk,
+    focusOnCancel,
+    count0,
+    countBeforeClear,
+    countAfterCancel,
+    emptyText,
+    clearDisabled,
+    titleAfterClear,
+    entryButtons,
+    hasOrigName: bodyText.includes('胶片条'),
+  }
+})()`)
+const titles = stripUpgrade.panelTitles
+if (titles.length !== 4 || titles[0] !== '齿孔' || !titles[1].startsWith('当前图片 · 第 ') || titles[2] !== '截取图设置' || titles[3] !== '导出') {
+  fail(`片条页右栏应依次为 齿孔 / 当前图片 / 截取图设置 / 导出，实际 ${JSON.stringify(titles)}`)
+}
+if (stripUpgrade.styleInitial.length !== 2 || stripUpgrade.styleInitial[0].text !== '样式1' || stripUpgrade.styleInitial[0].checked !== 'true') {
+  fail(`片条页应有整条齿孔样式 1/2，默认样式1，实际 ${JSON.stringify(stripUpgrade.styleInitial)}`)
+}
+if (stripUpgrade.viewBefore !== '横视图' || stripUpgrade.viewAfterAdd !== '竖视图' || !stripUpgrade.hintVertical) {
+  fail(`片条页：横图应默认横视图；新加竖图应默认竖视图并提示会转回竖图，实际 ${JSON.stringify(stripUpgrade)}`)
+}
+if (!stripUpgrade.horizontalRedraw || !stripUpgrade.verticalRedraw || stripUpgrade.hintHorizontal) {
+  fail(`片条页切换横/竖视图应重绘两个预览，且仅竖视图显示转回提示，实际 ${JSON.stringify(stripUpgrade)}`)
+}
+if (!(stripUpgrade.styleRedraw.stage > 0) || !(stripUpgrade.styleRedraw.cell > 0) || stripUpgrade.overlaysAfterStyle !== 0) {
+  fail(`片条页打开风格化应重绘两个预览且不残留加载遮罩，实际 ${JSON.stringify(stripUpgrade.styleRedraw)} / ${stripUpgrade.overlaysAfterStyle}`)
+}
+if (!stripUpgrade.edgeSimDefault || stripUpgrade.styleSwitchesDefault.some(Boolean)) {
+  fail(`135片条应默认打开「胶片边缘仿真」，HDF / 红晕 / 颗粒颜色开关默认关，实际 ${JSON.stringify(stripUpgrade.styleSwitchesDefault)}`)
+}
+if (!stripUpgrade.edgeInHolesPanel || stripUpgrade.edgeInStyle) {
+  fail(`片条页「胶片边缘仿真」应放在「齿孔」面板与齿孔样式同级，不在风格化面板，实际 inHoles=${stripUpgrade.edgeInHolesPanel} inStyle=${stripUpgrade.edgeInStyle}`)
+}
+if (stripUpgrade.edgeHintPresent) fail('片条页「胶片边缘仿真」开关的说明文案应已取消')
+if (!(stripUpgrade.edgeOffRedraw.stage > 0) || !(stripUpgrade.edgeOffRedraw.cell > 0)) {
+  fail(`关闭「胶片边缘仿真」应让两个预览重绘，实际 ${JSON.stringify(stripUpgrade.edgeOffRedraw)}`)
+}
+if (!(stripUpgrade.edgeOnRedraw.stage > 0) || !(stripUpgrade.edgeOnRedraw.cell > 0)) {
+  fail(`重新打开「胶片边缘仿真」应让两个预览重绘，实际 ${JSON.stringify(stripUpgrade.edgeOnRedraw)}`)
+}
+if (stripUpgrade.applyNoteBefore !== '只同步风格化设置' || stripUpgrade.applyReceipt !== '已套用到其他 ' + stripUpgrade.applyCount + ' 张图片') {
+  fail(`片条页「应用至其他图片」应只同步风格化并出回执，实际「${stripUpgrade.applyNoteBefore}」→「${stripUpgrade.applyReceipt}」`)
+}
+if (!(stripUpgrade.perfRedraw.stage > 0) || !(stripUpgrade.perfRedraw.cell > 0) || stripUpgrade.style2Checked !== 'true') {
+  fail(`片条页切换整条齿孔样式后两个预览应重绘，实际 ${JSON.stringify(stripUpgrade.perfRedraw)} / ${stripUpgrade.style2Checked}`)
+}
+if (!stripUpgrade.dialogMessage.includes('清空后将移除全部 ' + stripUpgrade.countBeforeClear + ' 张图片') || stripUpgrade.dialogHasDontAsk !== 0 || !stripUpgrade.focusOnCancel) {
+  fail(`片条页清空确认框不符：${JSON.stringify(stripUpgrade)}`)
+}
+if (stripUpgrade.countAfterCancel !== stripUpgrade.countBeforeClear) fail('片条页清空确认框点取消不应减少照片')
+if (!stripUpgrade.emptyText.includes('片条里没有图片了') || !stripUpgrade.clearDisabled || !stripUpgrade.titleAfterClear.includes('片条：0 张')) {
+  fail(`片条页确认清空后应回空状态并禁用清空，实际「${stripUpgrade.emptyText}」/${stripUpgrade.clearDisabled}/${stripUpgrade.titleAfterClear}`)
+}
+if (stripUpgrade.entryButtons.includes('继续片条') || stripUpgrade.hasOrigName) {
+  fail(`片条清空后入口不应再出现「继续片条」，入口不应残留旧名「胶片条」：${JSON.stringify(stripUpgrade.entryButtons)}`)
+}
+console.log(
+  `✓ 片条页：右栏 ${titles.join(' / ')}；齿孔样式 1/2；新加 600×900 竖图默认竖视图，横/竖切换两个预览重绘；` +
+    `风格化后两个预览首帧遮罩正常、开关重绘；应用回执「${stripUpgrade.applyReceipt}」；清空确认后回空状态`,
+)
+
+// 11e) 宫格拼图 / 长拼图：照片列表的「清空」确认、取消与空状态
+const collageClear = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const poll = async (fn, timeout = 15000) => {
+    const t0 = performance.now()
+    while (performance.now() - t0 < timeout) {
+      const v = fn()
+      if (v) return v
+      await wait(50)
+    }
+    return null
+  }
+  const q = (s) => document.querySelector(s)
+  const qa = (s) => [...document.querySelectorAll(s)]
+  const mkFiles = async (names, w, h) => {
+    const files = []
+    for (let i = 0; i < names.length; i++) {
+      const c = document.createElement('canvas')
+      c.width = w; c.height = h
+      const x = c.getContext('2d')
+      x.fillStyle = ['#c23a3a', '#3a6cc2', '#3ac2a0', '#e8b04b'][i % 4]
+      x.fillRect(0, 0, w, h)
+      const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+      files.push(new File([blob], names[i], { type: 'image/png' }))
+    }
+    return files
+  }
+  const tabCollage = qa('.mode-tabs__btn').find((b) => b.textContent.includes('拼图'))
+  tabCollage.click()
+  await poll(() => q('.collage-hub'))
+  // 宫格拼图：从入口卡片导入 4 张
+  const hubInputEl = qa('input[type=file]').find((i) => !i.closest('.collage-workspace'))
+  hubInputEl.click = () => {}
+  qa('.collage-hub-card')[0].click()
+  const files4 = await mkFiles(['g1.png', 'g2.png', 'g3.png', 'g4.png'], 640, 480)
+  const dt4 = new DataTransfer()
+  for (const f of files4) dt4.items.add(f)
+  hubInputEl.files = dt4.files
+  hubInputEl.dispatchEvent(new Event('change', { bubbles: true }))
+  await poll(() => q('.collage-workspace'), 15000)
+  await poll(() => !q('.loading-overlay'), 15000)
+  const gridThumbs = qa('.collage-workspace .thumb').length
+  const gridClear = qa('.collage-workspace button').find((b) => b.textContent.trim() === '清空')
+  const gridClearDisabled = gridClear?.disabled ?? true
+  gridClear.click()
+  await poll(() => q('.confirm-dialog'))
+  const gridDialogMessage = q('.confirm-dialog__message')?.textContent ?? ''
+  const gridDialogHasDontAsk = qa('.confirm-dialog input[type=checkbox]').length
+  const gridFocusCancel = document.activeElement?.textContent?.trim() === '取消'
+  q('.confirm-dialog__actions .btn:not(.btn--primary)').click()
+  await poll(() => !q('.confirm-dialog'))
+  const gridAfterCancel = qa('.collage-workspace .thumb').length
+  qa('.collage-workspace button').find((b) => b.textContent.trim() === '清空').click()
+  await poll(() => q('.confirm-dialog'))
+  q('.confirm-dialog .btn--primary').click()
+  await poll(() => q('.collage-workspace .dropzone') && qa('.collage-workspace .thumb').length === 0)
+  const gridEmpty = q('.collage-workspace .dropzone')?.textContent.includes('点击选择多张照片开始宫格拼图') ?? false
+
+  // 返回拼图入口，再进长拼图
+  qa('.mode-tabs__btn').find((b) => b.textContent.includes('拼图')).click()
+  await poll(() => q('.collage-hub'))
+  const stitchInput = qa('input[type=file]').find((i) => !i.closest('.collage-workspace'))
+  stitchInput.click = () => {}
+  qa('.collage-hub-card')[1].click()
+  const files3 = await mkFiles(['s1.png', 's2.png', 's3.png'], 800, 600)
+  const dt3 = new DataTransfer()
+  for (const f of files3) dt3.items.add(f)
+  stitchInput.files = dt3.files
+  stitchInput.dispatchEvent(new Event('change', { bubbles: true }))
+  await poll(() => q('.stitch-preset-grid'), 15000)
+  await poll(() => !q('.loading-overlay'), 15000)
+  const stitchThumbs = qa('.collage-workspace .thumb').length
+  const stitchClear = qa('.collage-workspace button').find((b) => b.textContent.trim() === '清空')
+  const stitchClearDisabled = stitchClear?.disabled ?? true
+  stitchClear.click()
+  await poll(() => q('.confirm-dialog'))
+  const stitchDialogMessage = q('.confirm-dialog__message')?.textContent ?? ''
+  q('.confirm-dialog__actions .btn:not(.btn--primary)').click()
+  await poll(() => !q('.confirm-dialog'))
+  const stitchAfterCancel = qa('.collage-workspace .thumb').length
+  qa('.collage-workspace button').find((b) => b.textContent.trim() === '清空').click()
+  await poll(() => q('.confirm-dialog'))
+  q('.confirm-dialog .btn--primary').click()
+  await poll(() => q('.collage-workspace .dropzone') && qa('.collage-workspace .thumb').length === 0)
+  const stitchEmpty = q('.collage-workspace .dropzone')?.textContent.includes('点击选择 3 张（或多张）横屏照片拼成竖屏图') ?? false
+  // 回入口
+  qa('.mode-tabs__btn').find((b) => b.textContent.includes('胶片边框与海报')).click()
+  await poll(() => q('.tpl-grid'))
+  return {
+    gridThumbs,
+    gridClearDisabled,
+    gridDialogMessage,
+    gridDialogHasDontAsk,
+    gridFocusCancel,
+    gridAfterCancel,
+    gridEmpty,
+    stitchThumbs,
+    stitchClearDisabled,
+    stitchDialogMessage,
+    stitchAfterCancel,
+    stitchEmpty,
+  }
+})()`)
+if (collageClear.gridThumbs !== 4 || collageClear.gridClearDisabled || collageClear.gridAfterCancel !== 4 || !collageClear.gridEmpty) {
+  fail(`宫格拼图清空流程不符：${JSON.stringify(collageClear)}`)
+}
+if (!collageClear.gridDialogMessage.includes('清空后将移除全部 4 张图片') || collageClear.gridDialogHasDontAsk !== 0 || !collageClear.gridFocusCancel) {
+  fail(`宫格拼图清空确认框不符：${JSON.stringify(collageClear)}`)
+}
+if (collageClear.stitchThumbs !== 3 || collageClear.stitchClearDisabled || collageClear.stitchAfterCancel !== 3 || !collageClear.stitchEmpty) {
+  fail(`长拼图清空流程不符：${JSON.stringify(collageClear)}`)
+}
+if (!collageClear.stitchDialogMessage.includes('清空后将移除全部 3 张图片')) {
+  fail(`长拼图清空确认框文案不符：${JSON.stringify(collageClear)}`)
+}
+console.log('✓ 宫格拼图 / 长拼图：清空按钮在列表标题行，确认框取消不减、确认后归零并回各自空状态')
 
 // 12) 移动端：入口文案不再提拖拽（触屏没有拖放场景），导出栏隐藏「批量方式」下拉框、固定逐张
 await send('Page.enable')
@@ -2065,6 +2638,63 @@ if (mobileUi.batchSelect) fail('移动端不应出现「批量导出方式」下
 const batchHint = mobileUi.hints.find((t) => t.startsWith('批量：逐张'))
 if (!batchHint) fail(`移动端应固定逐张导出，实际 ${JSON.stringify(mobileUi.hints)}`)
 console.log(`✓ 移动端：入口文案「${mobileUi.lead}」，导出栏隐藏批量方式下拉框（${batchHint}）`)
+
+// 13) 单次选图最多 10 张：普通边框入口与片条入口一次给 12 个文件都只入库前 10 张
+await send('Page.reload')
+const limit10 = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const poll = async (fn, timeout = 20000) => {
+    const t0 = performance.now()
+    while (performance.now() - t0 < timeout) {
+      const v = fn()
+      if (v) return v
+      await wait(50)
+    }
+    return null
+  }
+  const q = (s) => document.querySelector(s)
+  const qa = (s) => [...document.querySelectorAll(s)]
+  await poll(() => q('.tpl-card'))
+  const c = document.createElement('canvas')
+  c.width = 40; c.height = 30
+  c.getContext('2d').fillRect(0, 0, 40, 30)
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+  const files = Array.from({ length: 12 }, (_, i) => new File([blob], 'limit-' + i + '.png', { type: 'image/png' }))
+  // 普通边框：入口卡片一次选 12 张
+  let input = q('.tpl-grid input[type=file]')
+  input.click = () => {}
+  qa('.tpl-card')[0].click()
+  let dt = new DataTransfer()
+  for (const f of files) dt.items.add(f)
+  input.files = dt.files
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  await poll(() => q('.editor') && qa('.thumb').length > 0, 20000)
+  await wait(500)
+  const editorThumbs = qa('.thumb').length
+  qa('.header button').find((b) => b.textContent.trim() === '返回入口').click()
+  await poll(() => q('.tpl-grid'))
+  const entryFoot = q('.entry__foot')?.textContent ?? ''
+  // 片条：再选 12 张
+  input = q('.tpl-grid input[type=file]')
+  input.click = () => {}
+  qa('.tpl-card').find((card) => card.querySelector('.tpl-card__name')?.textContent === '135片条').click()
+  dt = new DataTransfer()
+  for (const f of files) dt.items.add(f)
+  input.files = dt.files
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  await poll(() => q('.strip-page') && qa('.strip-page .thumb').length > 0, 20000)
+  await wait(500)
+  const stripThumbs = qa('.strip-page .thumb').length
+  return {
+    editorThumbs,
+    stripThumbs,
+    foot: entryFoot,
+  }
+})()`)
+if (limit10.editorThumbs !== 10) fail(`普通边框入口单次选 12 张应只入库前 10 张，实际 ${limit10.editorThumbs} 张`)
+if (limit10.stripThumbs !== 10) fail(`135片条入口单次选 12 张应只入库前 10 张，实际 ${limit10.stripThumbs} 张`)
+if (!limit10.foot.includes('单次最多 10 张')) fail(`入口应提示单次选图上限，实际「${limit10.foot}」`)
+console.log(`✓ 单次选图上限：普通边框 12 张 → ${limit10.editorThumbs} 张；135片条 12 张 → ${limit10.stripThumbs} 张；入口提示「${limit10.foot}」`)
 
 console.log('冒烟验证全部通过')
 ws.close()

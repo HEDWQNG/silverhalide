@@ -62,7 +62,9 @@ export function DropZone({ compact }: { compact?: boolean }) {
       />
       <span className="dropzone__icon">🎞️</span>
       <span>{compact ? '添加图片' : mobile ? '点击选择图片' : '点击选择或拖拽图片到此处'}</span>
-      {!compact && <span className="dropzone__hint">支持批量 · JPG / PNG / WebP · 图片仅在本地处理</span>}
+      {!compact && (
+        <span className="dropzone__hint">支持批量（单次最多 10 张）· JPG / PNG / WebP · 图片仅在本地处理</span>
+      )}
       {/* 导入中：整块盖「半透明遮罩 + 转圈 + 文案」 */}
       {importing && <LoadingOverlay label="正在导入照片…" />}
     </div>
