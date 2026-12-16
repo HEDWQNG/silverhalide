@@ -9,6 +9,7 @@ import {
   type LongStitchSettings,
 } from '../lib/collage'
 import { getPreviewImage } from '../lib/image'
+import { longStitchPreviewCrossEdge, usePreviewViewport } from '../lib/previewQuality'
 import { DEFAULT_JPEG_QUALITY, MIN_JPEG_QUALITY } from '../lib/render'
 import { saveTargetMessage } from '../lib/save'
 import { useLongStitchStore } from '../store/collage'
@@ -111,6 +112,7 @@ export function LongStitchPage() {
 
   const [mobileTab, setMobileTab] = useState<MobileStitchTab>('preset')
   const [fullscreen, setFullscreen] = useState(false)
+  const previewViewport = usePreviewViewport()
   const [dragOver, setDragOver] = useState(false)
   const [format, setFormat] = useState<'jpeg' | 'png'>('jpeg')
   const [quality, setQuality] = useState(DEFAULT_JPEG_QUALITY)
@@ -154,6 +156,15 @@ export function LongStitchPage() {
     [items, settings],
   )
 
+  // 预览固定轴按展示尺寸 × DPR 估算（基准 960；大屏移动端 / 高 DPR 桌面端自动提高，长边封顶 4096）
+  const previewAspect = outLayout.canvasW / Math.max(1, outLayout.canvasH)
+  const previewCrossEdge = longStitchPreviewCrossEdge(
+    previewViewport,
+    previewAspect,
+    settings.direction === 'vertical',
+    fullscreen,
+  )
+
   const renderPreviewCanvas = useCallback(
     (sources: HTMLImageElement[]) =>
       renderLongStitch(
@@ -164,9 +175,9 @@ export function LongStitchPage() {
           transform: it.transform,
         })),
         settings,
-        960,
+        previewCrossEdge,
       ),
-    [items, settings],
+    [items, settings, previewCrossEdge],
   )
 
   const handleExport = async () => {

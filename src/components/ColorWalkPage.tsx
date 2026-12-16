@@ -538,7 +538,10 @@ export function ColorWalkPage({ onBack }: { onBack: () => void }) {
               />
             )}
           </div>
-          <p className="panel__hint">默认展示整张照片 · 拖动四边/四角自由裁剪 · 双击复位整图</p>
+          <p className="panel__hint">
+            横图默认展示整张照片 · 竖图初始按不超过 9:16 自动调整分割比例、必要时居中裁剪 · 拖动四边/四角自由裁剪 ·
+            双击复位整图
+          </p>
         </section>
 
         <section className="panel cw-export-panel">

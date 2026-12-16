@@ -145,8 +145,8 @@ interface TemplateGalleryProps {
   onStartStrip: (files: File[]) => void
   /** 胶片条正在导入：入口分流到新回调期间卡片不能再发起选图 */
   stripLoading?: boolean
-  /** 逐张边框模板正在导入（入口发起一批新图片）：对应卡片盖加载遮罩 */
-  batchLoading?: boolean
+  /** 正在导入一批新图片的逐张边框模板 id（缺省 / null 为空闲）：只有该模板的卡片盖加载遮罩 */
+  batchLoading?: string | null
   /** ColorWalk 正在读取照片：对应卡片盖加载遮罩 */
   colorWalkLoading?: boolean
 }
@@ -157,7 +157,7 @@ export function TemplateGallery({
   onStartColorWalk,
   onStartStrip,
   stripLoading = false,
-  batchLoading = false,
+  batchLoading = null,
   colorWalkLoading = false,
 }: TemplateGalleryProps) {
   const inputRef = useRef<HTMLInputElement>(null)
@@ -173,8 +173,9 @@ export function TemplateGallery({
   ]
 
   const pick = (template: FilmTemplate) => {
-    // 胶片条导入中不能再发起选图
+    // 胶片条导入中不能再发起选图；逐张边框导入期间不再接受新的逐张边框选图（避免两批互相覆盖）
     if (template.strip && stripLoading) return
+    if (batchLoading !== null && !template.strip && !template.poster) return
     pendingRef.current = template
     const input = inputRef.current
     if (!input) return
@@ -190,7 +191,7 @@ export function TemplateGallery({
     if (template.poster) onStartColorWalk(files[0])
     else if (template.strip) {
       if (!stripLoading) onStartStrip(files)
-    } else onStart(template.id, files)
+    } else if (batchLoading === null) onStart(template.id, files)
   }
 
   return (
@@ -210,7 +211,9 @@ export function TemplateGallery({
             <TemplateCard
               key={t.id}
               template={t}
-              busy={t.strip ? stripLoading : t.poster ? colorWalkLoading : batchLoading}
+              // 导入 loading 只盖在对应卡片上：胶片条 / ColorWalk 各看自己的导入状态，
+              // 逐张边框只看被点击的那个模板 id（不能再让所有边框卡片一起转圈）
+              busy={t.strip ? stripLoading : t.poster ? colorWalkLoading : t.id === batchLoading}
               onPick={() => pick(t)}
               onDrop={(files) => start(t, files)}
             />

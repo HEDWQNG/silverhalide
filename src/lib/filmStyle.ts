@@ -1,22 +1,38 @@
-import type { StyleSettings } from '../templates/types'
+import type { HalationType, StyleSettings } from '../templates/types'
 
 /**
- * 胶片风格化像素模块：HDF 高光、红晕、胶片颗粒。
+ * 胶片风格化像素模块：HDF 高光柔化、胶片光晕、胶片颗粒。
  *
  * 只处理 RGBA 像素数据，不依赖 Canvas，方便单测与在离屏瓦片上复用。
  * 算法、常量与顺序照参考文档 `D:\my\Breadfilm\docs\highlight-halation-grain.md`：
- * 先按处理前的像素算高光场（HDF / 红晕各一张），再 HDF → 红晕 → 颗粒。
- * 红晕的暗部门控取处理前亮度；颗粒的亮度权重取所有效果之后的像素。
+ * 先按处理前的像素算高光场（HDF / 胶片光晕各一张），再 HDF → 胶片光晕 → 颗粒。
+ * 胶片光晕有两种类型（CineStill 800T 红色光晕 / PHOENIXⅡ 200 黄色光晕），
+ * 共用同一套高光场与暗部门控，只在通道染色权重上区分（见 HALATION_TINT_WEIGHTS）。
+ * 胶片光晕的暗部门控取处理前亮度；颗粒的亮度权重取所有效果之后的像素。
  */
 
 /** 风格化数值字段上限（0..100） */
 export const STYLE_AMOUNT_MAX = 100
+
+/** 默认胶片光晕类型：CineStill 800T（红色光晕） */
+export const DEFAULT_HALATION_TYPE: HalationType = 'cinestill-800t'
+
+/**
+ * 胶片光晕的通道染色权重 [R, G, B]，按光晕类型区分：
+ * - cinestill-800t：红色光晕，R 满、G 低、B 极低（与历史输出逐字节一致）；
+ * - phoenix-200：黄色光晕，R 满、G 明显抬高、B 低。
+ */
+const HALATION_TINT_WEIGHTS: Readonly<Record<HalationType, readonly [number, number, number]>> = {
+  'cinestill-800t': [1, 0.17, 0.035],
+  'phoenix-200': [1, 0.75, 0.12],
+}
 
 /** 通用默认值：所有风格化开关全关，数值保留（拖动关闭后数值不丢）；边缘仿真默认值见 EDGE_SIMULATION_STYLE */
 export const DEFAULT_STYLE_SETTINGS: StyleSettings = {
   hdf: false,
   hdfAmount: 40,
   halation: false,
+  halationType: DEFAULT_HALATION_TYPE,
   halationAmount: 55,
   grain: false,
   grainSize: 30,
@@ -67,13 +83,18 @@ function clampPct(value: unknown, fallback: number): number {
   return Math.min(STYLE_AMOUNT_MAX, Math.max(0, value))
 }
 
-/** 把部分风格化设置补全并钳制到 0..100；非法数值回落对应默认值 */
+function isHalationType(value: unknown): value is HalationType {
+  return value === 'cinestill-800t' || value === 'phoenix-200'
+}
+
+/** 把部分风格化设置补全并钳制到 0..100；非法数值回落对应默认值，光晕类型只接受两个合法值 */
 export function clampStyleSettings(patch?: Partial<StyleSettings> | null): StyleSettings {
   const v = patch ?? {}
   return {
     hdf: v.hdf ?? DEFAULT_STYLE_SETTINGS.hdf,
     hdfAmount: clampPct(v.hdfAmount, DEFAULT_STYLE_SETTINGS.hdfAmount),
     halation: v.halation ?? DEFAULT_STYLE_SETTINGS.halation,
+    halationType: isHalationType(v.halationType) ? v.halationType : DEFAULT_HALATION_TYPE,
     halationAmount: clampPct(v.halationAmount, DEFAULT_STYLE_SETTINGS.halationAmount),
     grain: v.grain ?? DEFAULT_STYLE_SETTINGS.grain,
     grainSize: clampPct(v.grainSize, DEFAULT_STYLE_SETTINGS.grainSize),
@@ -106,6 +127,7 @@ export function styleSettingsEqual(a?: StyleSettings | null, b?: StyleSettings |
     a.hdf === b.hdf &&
     a.hdfAmount === b.hdfAmount &&
     a.halation === b.halation &&
+    a.halationType === b.halationType &&
     a.halationAmount === b.halationAmount &&
     a.grain === b.grain &&
     a.grainSize === b.grainSize &&
@@ -205,17 +227,17 @@ function accumulateHighlightRow(
   w: number,
   y: number,
   src: Float32Array,
-  red: boolean,
+  halation: boolean,
 ): void {
   const row = Math.floor(y / step) * w
   for (let x = 0; x < width; x++) {
     const k = (y * width + x) * 4
     const l = (data[k] * 0.25 + data[k + 1] * 0.65 + data[k + 2] * 0.1) / 255
     // 保留饱和灯，压掉普通中间调。
-    const peak = red ? 0.26 * l + 0.74 * Math.max(data[k], data[k + 1], data[k + 2]) / 255 : l
-    const t = Math.max(0, red ? (peak - 0.59) / 0.41 : (l - 0.54) / 0.46)
+    const peak = halation ? 0.26 * l + 0.74 * Math.max(data[k], data[k + 1], data[k + 2]) / 255 : l
+    const t = Math.max(0, halation ? (peak - 0.59) / 0.41 : (l - 0.54) / 0.46)
     const energy = t * t * (3 - 2 * t) * peak * peak
-    src[row + Math.floor(x / step)] += red ? energy * energy : energy
+    src[row + Math.floor(x / step)] += halation ? energy * energy : energy
   }
 }
 
@@ -228,7 +250,7 @@ function finishHighlightField(
   width: number,
   height: number,
   amount: number,
-  red: boolean,
+  halation: boolean,
 ): HighlightSampler {
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -236,7 +258,7 @@ function finishHighlightField(
     }
   }
   // RMS 池化保住降采样格子里的小亮点。
-  if (red) for (let i = 0; i < src.length; i++) src[i] = Math.sqrt(src[i])
+  if (halation) for (let i = 0; i < src.length; i++) src[i] = Math.sqrt(src[i])
   const tmp = new Float32Array(w * h)
   const blur = (scale: number): Float32Array => {
     const r = Math.max(1, Math.round(Math.min(w, h) * scale))
@@ -247,12 +269,12 @@ function finishHighlightField(
     }
     return out
   }
-  const core = blur(red ? 0.0035 : 0.006)
-  const veil = blur(red ? 0.015 : 0.028)
+  const core = blur(halation ? 0.0035 : 0.006)
+  const veil = blur(halation ? 0.015 : 0.028)
   for (let i = 0; i < src.length; i++) {
     // 只取向外扩散的部分：均匀受光的表面不产生光晕。
     const excess = Math.max(0, core[i] - src[i]) + 0.24 * Math.max(0, veil[i] - src[i])
-    src[i] = amount * (red ? 4.3 * Math.sqrt(excess) : 0.85 * core[i] + 0.55 * veil[i])
+    src[i] = amount * (halation ? 4.3 * Math.sqrt(excess) : 0.85 * core[i] + 0.55 * veil[i])
   }
   return (x: number, y: number) => {
     const u = Math.max(0, (x + 0.5) / step - 0.5)
@@ -268,20 +290,20 @@ function finishHighlightField(
   }
 }
 
-/** 同步计算高光场（HDF: red=false，红晕: red=true） */
+/** 同步计算高光场（HDF: halation=false，胶片光晕: halation=true；两种光晕类型共用同一张场） */
 function highlightField(
   data: Uint8ClampedArray,
   width: number,
   height: number,
   amount: number,
-  red: boolean,
+  halation: boolean,
 ): HighlightSampler {
   const step = Math.ceil(Math.max(width, height) / 960)
   const w = Math.ceil(width / step)
   const h = Math.ceil(height / step)
   const src = new Float32Array(w * h)
-  for (let y = 0; y < height; y++) accumulateHighlightRow(data, width, step, w, y, src, red)
-  return finishHighlightField(src, w, h, step, width, height, amount, red)
+  for (let y = 0; y < height; y++) accumulateHighlightRow(data, width, step, w, y, src, halation)
+  return finishHighlightField(src, w, h, step, width, height, amount, halation)
 }
 
 /** 默认让出主线程：setTimeout 0，等下一轮事件循环刷新遮罩/进度 */
@@ -304,7 +326,7 @@ async function highlightFieldAsync(
   width: number,
   height: number,
   amount: number,
-  red: boolean,
+  halation: boolean,
   maybeYield: () => Promise<void>,
 ): Promise<HighlightSampler> {
   const step = Math.ceil(Math.max(width, height) / 960)
@@ -312,10 +334,10 @@ async function highlightFieldAsync(
   const h = Math.ceil(height / step)
   const src = new Float32Array(w * h)
   for (let y = 0; y < height; y++) {
-    accumulateHighlightRow(data, width, step, w, y, src, red)
+    accumulateHighlightRow(data, width, step, w, y, src, halation)
     await maybeYield()
   }
-  return finishHighlightField(src, w, h, step, width, height, amount, red)
+  return finishHighlightField(src, w, h, step, width, height, amount, halation)
 }
 
 /** 同步风格化：直接改写传入的 RGBA 像素数据 */
@@ -329,7 +351,9 @@ export function applyStylePixels(
   if (!isStyleActive(settings) || width < 1 || height < 1) return
   const s = clampStyleSettings(settings)
   const glow = s.hdf && s.hdfAmount > 0 ? highlightField(data, width, height, s.hdfAmount / 100, false) : null
-  const red = s.halation && s.halationAmount > 0 ? highlightField(data, width, height, s.halationAmount / 100, true) : null
+  const halation = s.halation && s.halationAmount > 0 ? highlightField(data, width, height, s.halationAmount / 100, true) : null
+  // 染色权重按光晕类型区分：R 通道满格（权重 1，不乘），G / B 决定偏红还是偏黄。
+  const [, tintG, tintB] = HALATION_TINT_WEIGHTS[s.halationType]
   const noise = s.grain && s.grainStrength > 0
   const step = 1.01 + Math.min(width, height) * 0.005 * (s.grainSize / 100) ** 1.6
   const base = noise ? grainLayer(width, step, seed) : null
@@ -339,9 +363,9 @@ export function applyStylePixels(
     const br = base ? base(y) : null
     const fr = fine ? fine(y) : null
     for (let x = 0, k = y * width * 4; x < width; x++, k += 4) {
-      // 红晕门控取处理前（HDF 之前）的亮度。
+      // 胶片光晕门控取处理前（HDF 之前）的亮度。
       const pre = (data[k] * 0.25 + data[k + 1] * 0.65 + data[k + 2] * 0.1) / 245
-      const dark = red ? Math.max(0, 1 - pre * pre * pre) : 0
+      const dark = halation ? Math.max(0, 1 - pre * pre * pre) : 0
       if (glow) {
         const light = glow(x, y)
         // 带压缩的 screen 混合：保留高光纹理。
@@ -350,12 +374,12 @@ export function applyStylePixels(
         data[k + 1] += (255 - data[k + 1]) * blend
         data[k + 2] += (255 - data[k + 2]) * blend
       }
-      if (red && dark) {
-        const spill = red(x, y) * dark
+      if (halation && dark) {
+        const spill = halation(x, y) * dark
         const tint = spill / (1 + spill)
         data[k] += (255 - data[k]) * tint
-        data[k + 1] += (255 - data[k + 1]) * tint * 0.17
-        data[k + 2] += (255 - data[k + 2]) * tint * 0.035
+        data[k + 1] += (255 - data[k + 1]) * tint * tintG
+        data[k + 2] += (255 - data[k + 2]) * tint * tintB
       }
       if (!noise || !br || !fr) continue
       const lum = (data[k] * 0.25 + data[k + 1] * 0.65 + data[k + 2] * 0.1) / 255
@@ -392,7 +416,9 @@ export async function applyStylePixelsAsync(
   }
 
   const glow = s.hdf && s.hdfAmount > 0 ? await highlightFieldAsync(data, width, height, s.hdfAmount / 100, false, maybeYield) : null
-  const red = s.halation && s.halationAmount > 0 ? await highlightFieldAsync(data, width, height, s.halationAmount / 100, true, maybeYield) : null
+  const halation = s.halation && s.halationAmount > 0 ? await highlightFieldAsync(data, width, height, s.halationAmount / 100, true, maybeYield) : null
+  // 染色权重按光晕类型区分（与同步入口一致）：R 通道满格，G / B 决定偏红还是偏黄。
+  const [, tintG, tintB] = HALATION_TINT_WEIGHTS[s.halationType]
   const noise = s.grain && s.grainStrength > 0
   const step = 1.01 + Math.min(width, height) * 0.005 * (s.grainSize / 100) ** 1.6
   const base = noise ? grainLayer(width, step, seed) : null
@@ -402,8 +428,9 @@ export async function applyStylePixelsAsync(
     const br = base ? base(y) : null
     const fr = fine ? fine(y) : null
     for (let x = 0, k = y * width * 4; x < width; x++, k += 4) {
+      // 胶片光晕门控取处理前（HDF 之前）的亮度。
       const pre = (data[k] * 0.25 + data[k + 1] * 0.65 + data[k + 2] * 0.1) / 245
-      const dark = red ? Math.max(0, 1 - pre * pre * pre) : 0
+      const dark = halation ? Math.max(0, 1 - pre * pre * pre) : 0
       if (glow) {
         const light = glow(x, y)
         const blend = light / (1 + light)
@@ -411,12 +438,12 @@ export async function applyStylePixelsAsync(
         data[k + 1] += (255 - data[k + 1]) * blend
         data[k + 2] += (255 - data[k + 2]) * blend
       }
-      if (red && dark) {
-        const spill = red(x, y) * dark
+      if (halation && dark) {
+        const spill = halation(x, y) * dark
         const tint = spill / (1 + spill)
         data[k] += (255 - data[k]) * tint
-        data[k + 1] += (255 - data[k + 1]) * tint * 0.17
-        data[k + 2] += (255 - data[k + 2]) * tint * 0.035
+        data[k + 1] += (255 - data[k + 1]) * tint * tintG
+        data[k + 2] += (255 - data[k + 2]) * tint * tintB
       }
       if (!noise || !br || !fr) continue
       const lum = (data[k] * 0.25 + data[k + 1] * 0.65 + data[k + 2] * 0.1) / 255

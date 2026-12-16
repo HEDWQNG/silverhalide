@@ -11,7 +11,7 @@ import {
   XPAN_NORMAL,
 } from './presets'
 import { orientTemplate, withPerfSettings, withStyleSettings } from './geometry'
-import type { FilmTemplate } from './types'
+import type { FilmTemplate, StyleSettings } from './types'
 
 const SIX_PHOTO_TEMPLATES: FilmTemplate[] = [
   FILM_135,
@@ -22,10 +22,17 @@ const SIX_PHOTO_TEMPLATES: FilmTemplate[] = [
   FILM_135_STRIP,
 ]
 
-const style = {
+/** 默认样式1 的模板：perf.style 缺省（现有孔形） */
+const DEFAULT_STYLE1_TEMPLATES: FilmTemplate[] = [FILM_135, XPAN, XPAN_65_24, FILM_135_STRIP]
+
+/** 默认样式2 的黑边模板：perf.style=2，基础几何仍是 KS-1866，由 withPerfSettings 物化成圆角孔 */
+const DEFAULT_STYLE2_TEMPLATES: FilmTemplate[] = [FILM_135_NORMAL, XPAN_NORMAL]
+
+const style: StyleSettings = {
   hdf: true,
   hdfAmount: 40,
   halation: true,
+  halationType: 'cinestill-800t',
   halationAmount: 55,
   grain: true,
   grainSize: 35,
@@ -34,13 +41,95 @@ const style = {
 }
 
 describe('齿孔样式物化 withPerfSettings', () => {
-  it('样式1 / 不传样式：六种齿孔模板与原模板恒等（默认输出逐像素不变的结构保证）', () => {
-    for (const t of SIX_PHOTO_TEMPLATES) {
+  it('默认样式1 的模板（perf.style 缺省）：样式1 / 不传样式 / 不传设置与原模板恒等（默认输出逐像素不变的结构保证）', () => {
+    for (const t of DEFAULT_STYLE1_TEMPLATES) {
+      expect(t.perf!.style).toBeUndefined()
       expect(withPerfSettings(t)).toBe(t)
       expect(withPerfSettings(t, {})).toBe(t)
       expect(withPerfSettings(t, { style: 1 })).toBe(t)
       expect(withPerfSettings(t, { style: 1, softness: 50 })).toBe(t)
     }
+  })
+
+  it('黑边两模板默认样式2（perf.style=2），基础几何仍是 KS-1866（显式选样式1 即还原到这份值）', () => {
+    for (const t of DEFAULT_STYLE2_TEMPLATES) {
+      expect(t.perf!.style).toBe(2)
+      expect(t.perf!.w).toBe(PERF_STYLES[1].w)
+      expect(t.perf!.h).toBe(PERF_STYLES[1].h)
+      expect(t.perf!.arcRise).toBe(PERF_STYLES[1].arcRise)
+      expect(t.perf!.shape).toBeUndefined()
+      expect(t.perf!.radius).toBeUndefined()
+      expect(t.perf!.edgeCut).toBe(2.2)
+    }
+  })
+
+  it('默认样式2 的模板不传设置 / 空设置 / 同默认柔化度：物化成样式2，与显式 style: 2 的结果一致（横纵皆然）', () => {
+    for (const base of DEFAULT_STYLE2_TEMPLATES) {
+      const before = { ...base.perf }
+      for (const orientation of ['landscape', 'portrait'] as const) {
+        const t = orientTemplate(base, orientation)
+        const explicit = withPerfSettings(t, { style: 2 })
+        expect(explicit).not.toBe(t)
+        expect(explicit.perf!.style).toBe(2)
+        expect(explicit.perf!.shape).toBe('rounded')
+        for (const out of [withPerfSettings(t), withPerfSettings(t, {}), withPerfSettings(t, { softness: 50 })]) {
+          expect(out).not.toBe(t)
+          expect(out).toEqual(explicit)
+        }
+      }
+      // 不污染原模板
+      expect(base.perf).toEqual(before)
+      expect(base.perf!.shape).toBeUndefined()
+    }
+  })
+
+  it('默认样式2 的模板显式选样式1：还原 PERF_STYLES[1] 几何（去 shape/radius、写回 style: 1），孔色与其余孔几何不变', () => {
+    for (const base of DEFAULT_STYLE2_TEMPLATES) {
+      for (const orientation of ['landscape', 'portrait'] as const) {
+        const t = orientTemplate(base, orientation)
+        const k = t.perf!.pitch / PERF_STYLE_PITCH
+        const swap = t.orientation === 'portrait'
+        const out = withPerfSettings(t, { style: 1 })
+        expect(out).not.toBe(t)
+        // 基础模板本身就是样式1 几何：还原后除 style 标记外逐字段相同
+        expect(out.perf).toEqual({ ...t.perf, style: 1 })
+        expect(out.perf!.w).toBeCloseTo((swap ? PERF_STYLES[1].h : PERF_STYLES[1].w) * k, 10)
+        expect(out.perf!.h).toBeCloseTo((swap ? PERF_STYLES[1].w : PERF_STYLES[1].h) * k, 10)
+        expect(out.perf!.arcRise).toBe(t.perf!.arcRise)
+        expect(out.perf!.shape).toBeUndefined()
+        expect(out.perf!.radius).toBeUndefined()
+        expect(out.perf!.style).toBe(1)
+        expect(out.holeFill).toBe(PERF_STYLES[1].fill)
+        expect(t.perf!.style).toBe(2)
+      }
+    }
+  })
+
+  it('物化结果写回 style：已物化的模板再传设置按有效样式重新物化，样式1 ⇄ 样式2 可来回切换', () => {
+    const style1 = withPerfSettings(FILM_135_NORMAL, { style: 1 })
+    expect(withPerfSettings(style1, { style: 2 })).toEqual(withPerfSettings(FILM_135_NORMAL, { style: 2 }))
+    // 已物化样式2 的模板不传设置 / 只改柔化度：沿用物化结果里的 style: 2，不会退回样式1
+    const style2 = withPerfSettings(FILM_135, { style: 2 })
+    expect(withPerfSettings(style2)).toEqual(style2)
+    expect(withPerfSettings(style2, { softness: 80 })).toEqual(withPerfSettings(FILM_135, { style: 2, softness: 80 }))
+    // 再显式选样式1：去掉圆角字段，孔宽高还原
+    expect(withPerfSettings(style2, { style: 1 }).perf).toEqual({ ...FILM_135.perf, style: 1 })
+  })
+
+  it('柔化度合并：默认样式2 的模板只改柔化度仍是样式2；显式样式1 / 样式2 都带着新柔化度；柔化度未变不写 softness', () => {
+    const soft2 = withPerfSettings(FILM_135_NORMAL, { softness: 80 })
+    expect(soft2.perf!.softness).toBe(80)
+    expect(soft2.perf!.style).toBe(2)
+    expect(soft2.perf!.shape).toBe('rounded')
+    const soft1 = withPerfSettings(FILM_135_NORMAL, { style: 1, softness: 80 })
+    expect(soft1.perf!.softness).toBe(80)
+    expect(soft1.perf!.style).toBe(1)
+    expect(soft1.perf!.shape).toBeUndefined()
+    expect(withPerfSettings(FILM_135_NORMAL, { style: 2, softness: 81 }).perf).toEqual(
+      withPerfSettings(FILM_135_NORMAL, { softness: 81 }).perf,
+    )
+    expect(withPerfSettings(FILM_135_NORMAL, { style: 1, softness: 50 }).perf!.softness).toBeUndefined()
+    expect(withPerfSettings(FILM_135_NORMAL, { style: 2, softness: 50 }).perf!.softness).toBeUndefined()
   })
 
   it('样式2 规格：圆角竖长孔 1.95×2.77、圆角 0.4、孔色与样式1一致（#ffffff）；其余孔几何沿用模板', () => {
@@ -54,6 +143,7 @@ describe('齿孔样式物化 withPerfSettings', () => {
       expect(out.perf!.h).toBeCloseTo(PERF_STYLES[2].h * k, 10)
       expect(out.perf!.radius).toBeCloseTo(PERF_STYLES[2].radius! * k, 10)
       expect(out.perf!.shape).toBe('rounded')
+      expect(out.perf!.style).toBe(2)
       expect(out.holeFill).toBe('#ffffff')
       expect(out.perf!.pitch).toBe(base.pitch)
       expect(out.perf!.edgeMargin).toBe(base.edgeMargin)
@@ -85,6 +175,7 @@ describe('齿孔样式物化 withPerfSettings', () => {
       expect(out.perf!.h).toBeCloseTo(1.95 * k, 10)
       expect(out.perf!.radius).toBeCloseTo(0.4 * k, 10)
       expect(out.perf!.shape).toBe('rounded')
+      expect(out.perf!.style).toBe(2)
       expect(out.orientation).toBe('portrait')
       expect(out.holeFill).toBe('#ffffff')
     }
@@ -102,6 +193,14 @@ describe('齿孔样式物化 withPerfSettings', () => {
 
   it('无齿孔模板恒等返回', () => {
     expect(withPerfSettings(SQUARE_LINE, { style: 2, softness: 80 })).toBe(SQUARE_LINE)
+  })
+
+  it('运行时非法样式值（如 3）安全回落到样式1，不抛错', () => {
+    expect(withPerfSettings(FILM_135, { style: 3 as never })).toBe(FILM_135)
+    const fromBlack = withPerfSettings(FILM_135_NORMAL, { style: 9 as never })
+    expect(fromBlack.perf!.style).toBe(1)
+    expect(fromBlack.perf!.shape).toBeUndefined()
+    expect(fromBlack.perf!.w).toBeCloseTo(1.98, 10)
   })
 })
 

@@ -515,6 +515,58 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
     }
   })
 
+  it('默认齿孔样式2（135 黑边 / XPan 黑边）：不传设置物化后孔为 1.95×2.77，外裁露出 0.57mm 仍落在 1.0mm 黑带内，孔距与孔位不变', () => {
+    for (const base of [FILM_135_NORMAL, XPAN_NORMAL]) {
+      expect(base.perf!.style).toBe(2)
+      const t = withPerfSettings(base)
+      const w = t.frame.w * 100
+      const h = t.frame.h * 100
+      const rects = holeRects(t, w, h)
+      expect(rects).toHaveLength(base.perf!.count * 2)
+      expect(rects[0].width).toBeCloseTo(195, 6)
+      expect(rects[0].height).toBeCloseTo(277, 6)
+      // 上排整体外移 2.2mm：露出高度 = 2.77 − 2.2 = 0.57mm，下排对称
+      expect(rects[0].y).toBeCloseTo(-220, 6)
+      expect(rects[0].y + rects[0].height).toBeCloseTo(57, 6)
+      expect(h - rects[base.perf!.count].y).toBeCloseTo(57, 6)
+      // 露出段仍落在黑带内：黑带 = (整框高 − 成像高) / 2 = 1.0mm
+      const band = ((t.frame.h - t.imageArea!.h) / 2) * 100
+      expect(band).toBeCloseTo(100, 6)
+      expect(rects[0].y + rects[0].height).toBeLessThanOrEqual(band)
+      // 孔距 / 水平居中沿用模板：仍是 KS-1866 的 4.75mm 孔距，整排按新孔宽居中
+      expect(rects[1].x - rects[0].x).toBeCloseTo(475, 6)
+      const span = (base.perf!.count - 1) * 475 + 195
+      expect(rects[0].x).toBeCloseTo((w - span) / 2, 6)
+      expect(rects[0].x).toBeCloseTo(w - (rects[base.perf!.count - 1].x + 195), 6)
+    }
+  })
+
+  it('默认齿孔样式2 的黑边模板纵向：孔宽高对调（2.77 × 1.95），左右两列露出 0.57mm，竖直居中不变', () => {
+    for (const base of [FILM_135_NORMAL, XPAN_NORMAL]) {
+      const t = withPerfSettings(orientTemplate(base, 'portrait'))
+      const w = t.frame.w * 100
+      const rects = holeRects(t, w, t.frame.h * 100)
+      expect(rects[0].width).toBeCloseTo(277, 6)
+      expect(rects[0].height).toBeCloseTo(195, 6)
+      expect(rects[0].x).toBeCloseTo(-220, 6)
+      expect(rects[0].x + rects[0].width).toBeCloseTo(57, 6)
+      expect(w - rects[base.perf!.count].x).toBeCloseTo(57, 6)
+      // 竖直居中：孔列沿 38mm 轴，跨度 = (孔数 − 1) × 孔距 + 孔高（1.95）
+      const span = (base.perf!.count - 1) * 475 + 195
+      expect(rects[0].y).toBeCloseTo((t.frame.h * 100 - span) / 2, 6)
+    }
+  })
+
+  it('显式样式1 回到基础模板几何：holeRects 与原模板逐项相同（横纵皆然）', () => {
+    for (const base of [FILM_135_NORMAL, XPAN_NORMAL]) {
+      for (const t of [base, orientTemplate(base, 'portrait')]) {
+        const w = t.frame.w * 100
+        const h = t.frame.h * 100
+        expect(holeRects(withPerfSettings(t, { style: 1 }), w, h)).toEqual(holeRects(t, w, h))
+      }
+    }
+  })
+
   it('全齿孔/黑边模板注册进 TEMPLATES 且可按 id 取回', () => {
     expect(getTemplate('xpan-65-24')).toBe(XPAN_65_24)
     expect(getTemplate('film-135-normal')).toBe(FILM_135_NORMAL)
@@ -559,6 +611,33 @@ describe('黑边模板（裁剪比例与整框导出比例分离）', () => {
     expect(FILM_135_STRIP.baseFill).toBe('#000')
     // 画幅之间的黑缝 = 帧距 − 画幅宽，与 135 黑边模板的 38mm 整框口径一致
     expect(FILM_135_STRIP.frame.w - FILM_135_STRIP.imageArea!.w).toBe(FILM_135_NORMAL.frame.w - FILM_135_NORMAL.imageArea!.w)
+  })
+
+  it('画廊顺位：XPan 全孔、65:24 全孔、135 全孔（第三位）、135 黑边、XPan 黑边、135片条、两种方形、相机相框、ColorWalk；TEMPLATES 顺序不变', () => {
+    expect(GALLERY_TEMPLATES.map((t) => t.id)).toEqual([
+      'xpan',
+      'xpan-65-24',
+      'film-135',
+      'film-135-normal',
+      'xpan-normal',
+      'film-135-strip',
+      'square-line',
+      'square-plain',
+      'camera-frame',
+      'color-walk',
+    ])
+    expect(GALLERY_TEMPLATES[2]).toBe(FILM_135)
+    expect(getTemplate('film-135')).toBe(FILM_135)
+    expect(TEMPLATES.map((t) => t.id)).toEqual([
+      'film-135',
+      'xpan',
+      'xpan-65-24',
+      'film-135-normal',
+      'xpan-normal',
+      'square-line',
+      'square-plain',
+      'camera-frame',
+    ])
   })
 
   it('胶片类模板命名：格式×风格两轴、简洁无歧义（id 不变，导出文件名稳定）', () => {

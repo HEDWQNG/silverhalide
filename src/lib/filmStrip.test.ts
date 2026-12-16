@@ -824,13 +824,14 @@ describe('paintStripWindow：在已有画布上重画（长图预览的格子复
 })
 
 describe('长图预览：固定片高 + 横向滚动的像素换算', () => {
-  it('片高：电脑 260px、手机 180px；位图按屏幕像素比放大，最多 2 倍；非法像素比按 1', () => {
+  it('片高：电脑 260px、手机 180px；位图按屏幕像素比放大，最多 3 倍；非法像素比按 1', () => {
     expect(STRIP_PREVIEW_FILM_HEIGHT).toBe(260)
     expect(STRIP_PREVIEW_FILM_HEIGHT_MOBILE).toBe(180)
-    expect(STRIP_PREVIEW_MAX_DPR).toBe(2)
+    expect(STRIP_PREVIEW_MAX_DPR).toBe(3)
     expect(stripPreviewDensity(260, 1, T)).toEqual({ css: 260 / 35, bitmap: 260 / 35 })
     expect(stripPreviewDensity(260, 2, T).bitmap).toBeCloseTo((260 / 35) * 2, 12)
-    expect(stripPreviewDensity(260, 3, T).bitmap).toBeCloseTo((260 / 35) * 2, 12)
+    expect(stripPreviewDensity(260, 3, T).bitmap).toBeCloseTo((260 / 35) * 3, 12)
+    expect(stripPreviewDensity(260, 4, T).bitmap).toBeCloseTo((260 / 35) * 3, 12)
     expect(stripPreviewDensity(260, 0.5, T).bitmap).toBeCloseTo(260 / 35, 12)
     expect(stripPreviewDensity(260, Number.NaN, T).bitmap).toBeCloseTo(260 / 35, 12)
     expect(stripPreviewDensity(180, 2, T).bitmap).toBeCloseTo((180 / 35) * 2, 12)
@@ -902,6 +903,13 @@ describe('截取图预览：1200px 长边与舞台命中区', () => {
     const wide = stripWindowLayout(cropWindow(1, 3, 50, false, T), cropPreviewDensity(cropWindow(1, 3, 50, false, T)), T)
     expect(wide.width).toBe(1200)
     expect(wide.height).toBe(553)
+  })
+
+  it('可传入高清预览长边（大屏 / 高 DPR 档）；非法值回落默认 1200', () => {
+    const w = cropWindow(1, 3, 14, false, T)
+    expect(cropPreviewDensity(w, 2400) * w.width).toBeCloseTo(2400, 9)
+    expect(cropPreviewDensity(w, Number.NaN)).toBeCloseTo(cropPreviewDensity(w), 12)
+    expect(cropPreviewDensity(w, 0)).toBeCloseTo(cropPreviewDensity(w), 12)
   })
 
   it('中间画幅给完整画幅矩形，两侧露边给零尺寸矩形（不响应手势）', () => {

@@ -1,13 +1,14 @@
 {
   "name": "silverhalide",
   "productName": "Silverhalide",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Silverhalide · 创意胶片边框：纯本地图片处理，导入 → 裁剪 → 套边框 → 导出",
   "author": "silverhalide",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "phone:dev": "node scripts/dev-tunnel.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",

@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { normToPixels } from '../lib/crop'
+import { colorWalkAspect } from '../lib/colorWalk'
 import { defaultColorWalkSettings, useColorWalkStore } from './colorWalk'
 import type { ColorWalkMedia } from '../lib/colorWalkMedia'
 
@@ -39,14 +41,61 @@ describe('ColorWalk 默认状态', () => {
 })
 
 describe('loadMedia 导入媒体', () => {
-  it('导入后默认裁剪框为整张照片，并应用自动取色', () => {
+  it('导入横图保持 50:50 分割与整张照片，并应用自动取色', () => {
     useColorWalkStore.getState().loadMedia(media(), ['#3355ff', '#ff5522'])
     const s = useColorWalkStore.getState()
     expect(s.media?.name).toBe('walk.jpg')
+    expect(s.settings.split).toBe(0.5)
     expect(s.crop).toEqual({ x: 0, y: 0, w: 1, h: 1 })
     expect(s.settings.color1).toBe('#ff5522')
     expect(s.settings.color2).toBe('#3355ff')
     expect(s.palette).toEqual(['#3355ff', '#ff5522'])
+  })
+
+  it('导入 3:4 竖图：分割降到 25:75，仍为整张照片', () => {
+    useColorWalkStore.getState().loadMedia(media({ width: 3024, height: 4032 }), [])
+    const s = useColorWalkStore.getState()
+    expect(s.settings.split).toBe(0.25)
+    expect(s.crop).toEqual({ x: 0, y: 0, w: 1, h: 1 })
+  })
+
+  it('导入 9:16 竖图：分割触底 20:80，居中裁高度 80%，输出恰为 9:16', () => {
+    useColorWalkStore.getState().loadMedia(media({ width: 2250, height: 4000 }), [])
+    const s = useColorWalkStore.getState()
+    expect(s.settings.split).toBe(0.2)
+    expect(s.crop.x).toBe(0)
+    expect(s.crop.w).toBe(1)
+    expect(s.crop.h).toBeCloseTo(0.8, 9)
+    expect(s.crop.y).toBeCloseTo(0.1, 9)
+    expect(colorWalkAspect(normToPixels(s.crop, 2250, 4000), s.settings.split)).toBeCloseTo(9 / 16, 6)
+  })
+
+  it('导入超长竖图：分割触底 20% 并居中裁高到 9:16', () => {
+    useColorWalkStore.getState().loadMedia(media({ width: 1000, height: 4000 }), [])
+    const s = useColorWalkStore.getState()
+    expect(s.settings.split).toBe(0.2)
+    expect(s.crop.x).toBe(0)
+    expect(s.crop.w).toBe(1)
+    expect(s.crop.h).toBeLessThan(0.5)
+    expect(s.crop.y).toBeCloseTo((1 - s.crop.h) / 2, 12)
+    expect(colorWalkAspect(normToPixels(s.crop, 1000, 4000), s.settings.split)).toBeCloseTo(9 / 16, 3)
+  })
+
+  it('换照片按默认 50:50 基准重算分割与裁剪，不沿用上一张的手动分割；标题保留', () => {
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    useColorWalkStore.getState().loadMedia(media(), [])
+    useColorWalkStore.getState().setSettings({ split: 0.3, title: '我的标题' })
+
+    useColorWalkStore.getState().loadMedia(media({ url: 'blob:portrait', width: 3000, height: 4000 }), [])
+    let s = useColorWalkStore.getState()
+    expect(s.settings.split).toBe(0.25)
+    expect(s.settings.title).toBe('我的标题')
+
+    useColorWalkStore.getState().setSettings({ split: 0.7 })
+    useColorWalkStore.getState().loadMedia(media({ url: 'blob:wide', width: 4000, height: 3000 }), [])
+    s = useColorWalkStore.getState()
+    expect(s.settings.split).toBe(0.5)
+    expect(s.crop).toEqual({ x: 0, y: 0, w: 1, h: 1 })
   })
 
   it('日期/设备默认取照片 EXIF，无 EXIF 时日期回退今天', () => {
@@ -174,14 +223,39 @@ describe('重置与清空', () => {
     expect(s.crop).toEqual({ x: 0, y: 0, w: 1, h: 1 })
   })
 
-  it('clear 释放媒体并恢复初始状态', () => {
+  it('resetSettings 按当前竖图尺寸重算分割与裁剪', () => {
+    useColorWalkStore.getState().loadMedia(media({ width: 2250, height: 4000 }), ['#ff5522', '#3355ff'])
+    useColorWalkStore.getState().setSettings({ split: 0.6 })
+    useColorWalkStore.getState().setCrop({ x: 0.1, y: 0.2, w: 0.5, h: 0.4 })
+    useColorWalkStore.getState().resetSettings()
+    const s = useColorWalkStore.getState()
+    expect(s.media).not.toBeNull()
+    expect(s.settings.split).toBe(0.2)
+    expect(s.crop.x).toBe(0)
+    expect(s.crop.w).toBe(1)
+    expect(s.crop.h).toBeCloseTo(0.8, 9)
+    expect(s.crop.y).toBeCloseTo(0.1, 9)
+  })
+
+  it('resetSettings 无媒体时回退 50:50 + 整图', () => {
+    useColorWalkStore.getState().setSettings({ split: 0.7 })
+    useColorWalkStore.getState().setCrop({ x: 0.1, y: 0.1, w: 0.5, h: 0.5 })
+    useColorWalkStore.getState().resetSettings()
+    const s = useColorWalkStore.getState()
+    expect(s.media).toBeNull()
+    expect(s.settings.split).toBe(0.5)
+    expect(s.crop).toEqual({ x: 0, y: 0, w: 1, h: 1 })
+  })
+
+  it('clear 释放媒体并恢复初始状态（50:50 + 整图）', () => {
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    useColorWalkStore.getState().loadMedia(media(), ['#ff5522'])
+    useColorWalkStore.getState().loadMedia(media({ width: 2250, height: 4000 }), ['#ff5522'])
     useColorWalkStore.getState().clear()
     const s = useColorWalkStore.getState()
     expect(revoke).toHaveBeenCalledWith('blob:color-walk')
     expect(s.media).toBeNull()
     expect(s.palette).toEqual([])
+    expect(s.settings.split).toBe(0.5)
     expect(s.crop).toEqual({ x: 0, y: 0, w: 1, h: 1 })
   })
 })

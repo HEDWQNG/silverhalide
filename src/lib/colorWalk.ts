@@ -1,3 +1,4 @@
+import type { NormRect } from './crop'
 import type { Rect } from '../templates/types'
 
 /** ColorWalk 设计基准宽度（px）：字号按 width / 1000 缩放；输出高度由裁剪比例动态决定 */
@@ -21,6 +22,8 @@ export const FONT_SIZE_MIN = 12
 export const FONT_SIZE_MAX = 72
 export const FONT_SIZE_DEFAULT = 40
 export const COLOR_RATIO_DEFAULT = 0.5
+/** 成品宽/高下限（9:16）：竖图初始化时据此收窄分割比例，仍过长则居中裁剪原图 */
+export const COLOR_WALK_MIN_ASPECT = 9 / 16
 
 /** 海报衬线字体栈：Playfair 有则用，退回系统宋体/衬线，避免联网加载字体 */
 export const COLOR_WALK_FONT = '"Playfair Display", "Songti SC", "SimSun", Georgia, serif'
@@ -216,6 +219,46 @@ export function colorWalkAspect(crop: Rect, split: number): number {
 /** 按画布宽度反推高度（与 colorWalkAspect 一致） */
 export function colorWalkHeight(width: number, crop: Rect, split: number): number {
   return Math.max(1, Math.round(width / colorWalkAspect(crop, split)))
+}
+
+/** 初始化布局比较用的浮点容差：刚好卡在 9:16 时不因舍入误差误入裁剪分支 */
+const LAYOUT_ASPECT_EPSILON = 1e-9
+
+/** 导入照片 / 重置时的初始布局：分割比例 + 归一化裁剪框 */
+export interface ColorWalkLayout {
+  /** 上半渐变区占比（已钳制到 SPLIT_MIN..SPLIT_MAX） */
+  split: number
+  /** 相对整张照片的归一化裁剪框 */
+  crop: NormRect
+}
+
+/**
+ * 导入照片 / 重置时的初始布局：以 defaultSplit（默认 50:50）为基准，让成品宽高比
+ * （裁剪区宽高比 × 照片区占比）不低于 COLOR_WALK_MIN_ASPECT：
+ * 1. 先压低分割比例（不低于 SPLIT_MIN）——横图保持 defaultSplit + 整张照片，
+ *    3:4 竖图降到 25:75，正方形降到 1 - 9/16；
+ * 2. 分割比例触底（20%）后仍过长时，居中裁掉上下多余高度，使输出恰为 9:16。
+ * 只调整初始化值，不影响用户之后的手动分割 / 裁剪。
+ */
+export function initialColorWalkLayout(
+  width: number,
+  height: number,
+  defaultSplit = COLOR_RATIO_DEFAULT,
+): ColorWalkLayout {
+  const baseSplit = clamp(Number.isFinite(defaultSplit) ? defaultSplit : COLOR_RATIO_DEFAULT, SPLIT_MIN, SPLIT_MAX)
+  // 尺寸非法（未解码 / 为 0）时无法推导比例，退回默认分割 + 整图
+  if (!(width > 0) || !(height > 0)) {
+    return { split: baseSplit, crop: { x: 0, y: 0, w: 1, h: 1 } }
+  }
+  const cropAspect = width / height
+  const split = clamp(Math.min(baseSplit, 1 - COLOR_WALK_MIN_ASPECT / cropAspect), SPLIT_MIN, SPLIT_MAX)
+  if (cropAspect * (1 - split) >= COLOR_WALK_MIN_ASPECT - LAYOUT_ASPECT_EPSILON) {
+    return { split, crop: { x: 0, y: 0, w: 1, h: 1 } }
+  }
+  // 只裁高度：裁剪区需满足 targetAspect = 9:16 / 照片区占比，宽度保持整张
+  const targetAspect = COLOR_WALK_MIN_ASPECT / (1 - split)
+  const h = cropAspect / targetAspect
+  return { split, crop: { x: 0, y: (1 - h) / 2, w: 1, h } }
 }
 
 /**

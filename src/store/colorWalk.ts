@@ -10,6 +10,7 @@ import {
   FONT_SIZE_MIN,
   SPLIT_MAX,
   SPLIT_MIN,
+  initialColorWalkLayout,
   pickColorPair,
   randomColorPair,
   todayIso,
@@ -19,7 +20,10 @@ import type { ColorWalkMedia } from '../lib/colorWalkMedia'
 
 const clamp = (v: number, min: number, max: number): number => Math.min(max, Math.max(min, v))
 
-/** ColorWalk 默认排版：标题/今天/隐藏设备/对半分割/40px/兜底配色 */
+/**
+ * ColorWalk 默认排版：标题/今天/隐藏设备/对半分割/40px/兜底配色。
+ * 对半分割是无媒体时的初值；导入照片后由 initialColorWalkLayout 按尺寸重算。
+ */
 export function defaultColorWalkSettings(): ColorWalkSettings {
   return {
     title: COLOR_WALK_DEFAULT_TITLE,
@@ -71,12 +75,15 @@ export const useColorWalkStore = create<ColorWalkStore>((set, get) => ({
     if (old && old.url !== media.url) URL.revokeObjectURL(old.url)
     const colors = [...new Set(palette)]
     const pair = colors.length ? pickColorPair(colors) : null
+    // 分割/裁剪按新照片尺寸以默认 50:50 为基准重算（竖图自动收窄），不沿用上一张的手动分割
+    const layout = initialColorWalkLayout(media.width, media.height)
     set((s) => ({
       media,
       palette: colors,
-      crop: { ...FULL_CROP },
+      crop: layout.crop,
       settings: {
         ...s.settings,
+        split: layout.split,
         // 日期/设备默认取自照片 EXIF；没有拍摄日期时回退今天
         date: media.exifDate || todayIso(),
         device: media.exifDevice,
@@ -124,14 +131,19 @@ export const useColorWalkStore = create<ColorWalkStore>((set, get) => ({
     const { media, palette } = get()
     const base = defaultColorWalkSettings()
     const pair = palette.length ? pickColorPair(palette) : null
+    // 按当前照片尺寸重算初始布局；无媒体时回退默认分割 + 整图
+    const layout = media
+      ? initialColorWalkLayout(media.width, media.height)
+      : { split: base.split, crop: { ...FULL_CROP } }
     const settings: ColorWalkSettings = {
       ...base,
+      split: layout.split,
       date: media?.exifDate || todayIso(),
       device: media?.exifDevice ?? '',
       showDevice: !!media?.exifDevice,
       ...(pair ? { color1: pair.color1, color2: pair.color2 } : {}),
     }
-    set({ settings, crop: { ...FULL_CROP } })
+    set({ settings, crop: layout.crop })
   },
 
   clear: () => {

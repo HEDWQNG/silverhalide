@@ -5,6 +5,7 @@
  * 3) 无 EXIF 时日期回退今天；设备默认隐藏、可手动显示/改名；重置恢复默认
  * 4) 图片导出（PNG）真实产出 blob，输出画幅随裁剪与分割比例变化；页面不再有视频入口
  * 5) 手机 320px 布局无横向溢出，画布比例与输出一致
+ * 6) 竖图初始化：分割比例自动收窄到不低于 9:16（最低 20:80），仍过长时居中裁剪原图；重置按当前照片重算
  * 用法：node scripts/smoke-colorwalk.mjs [devServerBase] [debugPort]
  *（默认 http://localhost:5173/、自动分配端口；本机建议传 http://localhost:5199/）
  */
@@ -227,7 +228,7 @@ if (!imported.dateActions.includes('今天') || !imported.dateActions.includes('
 }
 if (imported.dateActions.includes('拍摄日')) fail('无 EXIF 日期时不应出现「拍摄日」')
 if (imported.headerNote !== '照片：colorwalk.png') fail(`顶部应显示照片名，实际「${imported.headerNote}」`)
-// 默认裁剪框是整张 800×600 照片（4:3），画布按 4:3 × 50% = 2:3 输出
+// 横图（800×600，4:3）默认裁剪框是整张照片、分割保持 50:50，画布按 4:3 × 50% = 2:3 输出（竖图见第 6 步）
 if (Math.abs(imported.cropAspect - 800 / 600) > 0.03) {
   fail(`默认裁剪框应为整张照片（4:3），实际 ${imported.cropAspect.toFixed(3)}`)
 }
@@ -653,7 +654,7 @@ if (!exported.image.name.endsWith('.png') || exported.image.type !== 'image/png'
   fail(`图片导出应为 PNG，实际 ${exported.image.name} / ${exported.image.type}`)
 }
 if (exported.image.size < 10_000) fail(`图片导出字节数异常：${exported.image.size}`)
-// 当前照片 480×360（4:3）、对半分割 → 输出 1000×1500（2:3），不再固定 3000×4200
+// 当前照片 480×360（4:3 横图，保持对半分割）→ 输出 1000×1500（2:3），不再固定 3000×4200
 if (exported.image.dims.w !== 1000 || exported.image.dims.h !== 1500) {
   fail(`导出画幅应为 1000×1500，实际 ${exported.image.dims.w}×${exported.image.dims.h}`)
 }
@@ -719,6 +720,125 @@ if (!mobile.dateRowSameLine || mobile.dateCount < 3) {
 console.log(
   `✓ Color Walk 手机布局：320px 无横向溢出，日期选择器与今天/拍摄日同排，` +
     `画布 2:3（显示 ${mobile.canvas.w.toFixed(0)}x${mobile.canvas.h.toFixed(0)}，内部 800×1200）正常`,
+)
+
+// 6) 竖图初始化：导入 450×800（9:16）照片 → 分割自动收到 20:80，裁剪框居中裁高 80%，
+//    画布恰为 9:16；「重置」按当前竖图重算；双击复位整图只改裁剪、分割保持 20%（手动语义不变）
+const portrait = await evalJS(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const poll = async (fn, timeout = 15000) => {
+    const start = performance.now()
+    while (performance.now() - start < timeout) {
+      const v = fn()
+      if (v) return v
+      await wait(50)
+    }
+    return null
+  }
+  const snapshot = () => {
+    const c = document.querySelector('.cw-stage__canvas')
+    const r = document.querySelector('.cropbox__frame').getBoundingClientRect()
+    return {
+      split: document.querySelector('#cw-split').value,
+      frame: r.width / r.height,
+      canvas: c.width / c.height,
+    }
+  }
+  const activeRatios = () =>
+    [...document.querySelectorAll('.cw-ratios .btn--tiny.is-active')].map((b) => b.textContent)
+  // 上黄下蓝的竖图：裁剪后照片区顶部偏黄、底部偏蓝
+  const c = document.createElement('canvas')
+  c.width = 450; c.height = 800
+  const x = c.getContext('2d')
+  const g = x.createLinearGradient(0, 0, 0, 800)
+  g.addColorStop(0, '#f0d080'); g.addColorStop(1, '#3a6fb0')
+  x.fillStyle = g; x.fillRect(0, 0, 450, 800)
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+  const file = new File([blob], 'portrait.png', { type: 'image/png' })
+  const input = document.querySelector('input[type=file]')
+  const dt = new DataTransfer()
+  dt.items.add(file)
+  input.files = dt.files
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  // 等新照片的画布出现且画幅已收到 9:16（旧的 4:3 画布是 2:3）
+  const ready = await poll(() => {
+    const cv = document.querySelector('.cw-stage__canvas')
+    return (
+      cv &&
+      Math.abs(cv.width / cv.height - 9 / 16) < 0.01 &&
+      document.querySelector('.header__note')?.textContent === '照片：portrait.png'
+    )
+  })
+  if (!ready) throw new Error('竖图画布未出现或画幅未收到 9:16')
+  await wait(200)
+  const cv = document.querySelector('.cw-stage__canvas')
+  const px = (x0, y0) => [...cv.getContext('2d').getImageData(Math.round(x0), Math.round(y0), 1, 1).data]
+  const initial = snapshot()
+  // 照片区顶部对应原图 10% 高度处（偏黄），底部对应 90% 高度处（偏蓝）
+  const photoTop = px(cv.width / 2, cv.height * 0.2 + 12)
+  const photoBottom = px(cv.width / 2, cv.height - 12)
+  const hint = document.querySelector('.cw-crop-panel .panel__hint')?.textContent ?? ''
+  // 先手动改分割比例与裁剪框，再点重置，验证重置会按当前竖图重算布局（否则恒等于 initial 无法区分）
+  const splitInput = document.querySelector('#cw-split')
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(splitInput, '40')
+  splitInput.dispatchEvent(new Event('input', { bubbles: true }))
+  splitInput.dispatchEvent(new Event('change', { bubbles: true }))
+  await wait(300)
+  const beforeReset = snapshot()
+  const reset = [...document.querySelectorAll('.panel__head .btn--small')].find((b) => b.textContent === '重置')
+  reset.click()
+  await wait(400)
+  const afterReset = snapshot()
+  document.querySelector('.cropbox').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+  await wait(400)
+  const afterDblClick = { ...snapshot(), activeRatios: activeRatios() }
+  return {
+    initial,
+    photoTop,
+    photoBottom,
+    hint,
+    beforeReset,
+    afterReset,
+    afterDblClick,
+    error: document.querySelector('.cw-error-toast')?.textContent ?? '',
+  }
+})()`)
+const CROP_9_16 = (9 / 16) / 0.8 // 9:16 竖图裁高 80% 后的裁剪框宽高比 0.703125
+if (portrait.error) fail(`竖图导入失败：${portrait.error}`)
+if (portrait.initial.split !== '20') fail(`9:16 竖图初始分割应为 20:80，实际 ${portrait.initial.split}`)
+if (Math.abs(portrait.initial.frame - CROP_9_16) > 0.02) {
+  fail(`9:16 竖图初始裁剪框应为整宽 × 80% 高（${CROP_9_16.toFixed(3)}），实际 ${portrait.initial.frame.toFixed(3)}`)
+}
+if (Math.abs(portrait.initial.canvas - 9 / 16) > 0.01) {
+  fail(`9:16 竖图初始画布应为 9:16，实际 ${portrait.initial.canvas.toFixed(3)}`)
+}
+if (!(portrait.photoTop[0] > portrait.photoTop[2] && portrait.photoBottom[2] > portrait.photoBottom[0])) {
+  fail(`竖图裁剪后照片区顶部应偏黄、底部应偏蓝，实际 ${portrait.photoTop} / ${portrait.photoBottom}`)
+}
+if (portrait.beforeReset.split !== '40') {
+  fail(`重置前手动把分割调到 40，实际 ${portrait.beforeReset.split}`)
+}
+if (
+  portrait.afterReset.split !== '20' ||
+  Math.abs(portrait.afterReset.frame - CROP_9_16) > 0.02 ||
+  Math.abs(portrait.afterReset.canvas - 9 / 16) > 0.01
+) {
+  fail(`重置应按当前竖图重算布局（20:80 + 裁高 80%），实际 ${JSON.stringify(portrait.afterReset)}`)
+}
+if (portrait.afterDblClick.split !== '20') fail(`双击复位整图不应改变分割比例，实际 ${portrait.afterDblClick.split}`)
+if (Math.abs(portrait.afterDblClick.frame - 450 / 800) > 0.02) {
+  fail(`双击应复位整张照片（9:16），实际 ${portrait.afterDblClick.frame.toFixed(3)}`)
+}
+if (Math.abs(portrait.afterDblClick.canvas - (9 / 16) * 0.8) > 0.01) {
+  fail(`双击复位整图后画幅应为 9:16 × 80% = 0.45，实际 ${portrait.afterDblClick.canvas.toFixed(3)}`)
+}
+if (portrait.afterDblClick.activeRatios.join(',') !== '原始比例') {
+  fail(`双击复位整图后应高亮「原始比例」，实际 ${JSON.stringify(portrait.afterDblClick.activeRatios)}`)
+}
+if (!portrait.hint.includes('9:16')) fail(`裁剪面板提示应说明竖图按 9:16 自动调整，实际「${portrait.hint}」`)
+console.log(
+  `✓ Color Walk 竖图初始化：9:16 照片分割自动 20:80、居中裁高 80%（裁剪框 ${portrait.initial.frame.toFixed(3)}，画布 ${portrait.initial.canvas.toFixed(3)}），` +
+    '重置按当前照片重算，双击复位整图保持分割 20%',
 )
 
 cleanup()

@@ -37,9 +37,10 @@ describe('useFilmStripStore 胶片条状态', () => {
     vi.restoreAllMocks()
   })
 
-  it('导入 3 张：默认选中第 1 张、设置取默认、不卡 loading、无提示', async () => {
+  it('导入 3 张：默认选中第 1 张、设置取默认（首尾相连默认打开）、不卡 loading、无提示', async () => {
     const store = useFilmStripStore.getState()
-    expect(store.settings).toEqual({ retainPct: 14, loop: false, perfStyle: 1 })
+    expect(store.settings).toEqual({ retainPct: 14, loop: true, perfStyle: 1 })
+    expect(DEFAULT_STRIP_SETTINGS.loop).toBe(true)
     const result = await store.loadBatch(three())
     expect(result).toEqual({ ok: true, added: 3, skippedHeic: 0 })
     const s = useFilmStripStore.getState()
@@ -88,7 +89,8 @@ describe('useFilmStripStore 胶片条状态', () => {
 
   it('替换：旧一批的 objectURL 与预览缓存被释放，新一批默认选中第 1 张，设置保留', async () => {
     await useFilmStripStore.getState().loadBatch(three())
-    useFilmStripStore.getState().setSettings({ loop: true, retainPct: 20 })
+    // 首尾相连默认打开，这里显式关掉：替换后仍保留用户的关闭状态
+    useFilmStripStore.getState().setSettings({ loop: false, retainPct: 20 })
     const old = useFilmStripStore.getState().items
     const revoke = vi.spyOn(URL, 'revokeObjectURL')
     const result = await useFilmStripStore.getState().loadBatch([makeJpg('x.jpg'), makeJpg('y.jpg'), makeJpg('z.jpg')])
@@ -96,7 +98,7 @@ describe('useFilmStripStore 胶片条状态', () => {
     const s = useFilmStripStore.getState()
     expect(s.items.map((i) => i.name)).toEqual(['x.jpg', 'y.jpg', 'z.jpg'])
     expect(s.selectedId).toBe(s.items[0].id)
-    expect(s.settings).toEqual({ retainPct: 20, loop: true, perfStyle: 1 })
+    expect(s.settings).toEqual({ retainPct: 20, loop: false, perfStyle: 1 })
     for (const item of old) {
       expect(revoke).toHaveBeenCalledWith(item.url)
       expect(releasePreviewImage).toHaveBeenCalledWith(item.url)
@@ -157,10 +159,11 @@ describe('useFilmStripStore 胶片条状态', () => {
     const before = useFilmStripStore.getState()
     useFilmStripStore.getState().setSettings({ retainPct: DEFAULT_STRIP_SETTINGS.retainPct })
     expect(useFilmStripStore.getState()).toBe(before)
-    useFilmStripStore.getState().setSettings({ loop: false })
+    // 首尾相连默认打开：再传 true 是同值，关掉才产生新状态
+    useFilmStripStore.getState().setSettings({ loop: true })
     expect(useFilmStripStore.getState()).toBe(before)
-    useFilmStripStore.getState().setSettings({ retainPct: 80, loop: true })
-    expect(useFilmStripStore.getState().settings).toEqual({ retainPct: 50, loop: true, perfStyle: 1 })
+    useFilmStripStore.getState().setSettings({ retainPct: 80, loop: false })
+    expect(useFilmStripStore.getState().settings).toEqual({ retainPct: 50, loop: false, perfStyle: 1 })
     useFilmStripStore.getState().setSettings({ retainPct: Number.NaN })
     expect(useFilmStripStore.getState().settings.retainPct).toBe(14)
   })

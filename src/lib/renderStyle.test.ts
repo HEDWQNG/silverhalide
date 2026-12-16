@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { FILM_135, FILM_135_NORMAL } from '../templates/presets'
+import { FILM_135, FILM_135_NORMAL, XPAN_NORMAL } from '../templates/presets'
 import { imageRect, withPerfSettings, withStyleSettings } from '../templates/geometry'
+import type { StyleSettings } from '../templates/types'
 import { DEFAULT_STYLE_SETTINGS, EDGE_SIMULATION_STYLE } from './filmStyle'
 import { clearFrameEdgeMasks } from './frameEdge'
 import {
@@ -101,10 +102,11 @@ afterEach(() => {
 })
 
 const src = {} as CanvasImageSource
-const STYLE = {
+const STYLE: StyleSettings = {
   hdf: true,
   hdfAmount: 40,
   halation: true,
+  halationType: 'cinestill-800t',
   halationAmount: 55,
   grain: true,
   grainSize: 35,
@@ -180,6 +182,26 @@ describe('renderFramed 风格化接入点', () => {
     expect(calls.some((c) => c.op === 'arc' || c.op === 'quadraticCurveTo')).toBe(true)
     expect(calls.some((c) => c.op === 'arcTo')).toBe(false)
     expect(sprite.ctx.fillStyle).toBe('#ffffff')
+  })
+
+  it('黑边模板默认样式2：不传设置物化后 sprite 走圆角矩形路径；显式样式1 回到原弧边路径', () => {
+    for (const base of [FILM_135_NORMAL, XPAN_NORMAL]) {
+      const crop = { x: 0, y: 0, width: base.imageArea!.w * 100, height: base.imageArea!.h * 100 }
+      const rounded = stubDocument()
+      renderFramed(src, crop, withPerfSettings(base), { scale: 0.2 })
+      const roundedSprite = rounded.find((c) => c !== rounded[0])!
+      expect(roundedSprite.ctx.calls.some((c) => c.op === 'arcTo')).toBe(true)
+      expect(roundedSprite.ctx.calls.some((c) => c.op === 'arc')).toBe(false)
+      expect(roundedSprite.ctx.fillStyle).toBe('#ffffff')
+      expect(roundedSprite.ctx.shadowColor).toBe('#ffffff')
+
+      vi.unstubAllGlobals()
+      const arc = stubDocument()
+      renderFramed(src, crop, withPerfSettings(base, { style: 1 }), { scale: 0.2 })
+      const arcSprite = arc.find((c) => c !== arc[0])!
+      expect(arcSprite.ctx.calls.some((c) => c.op === 'arc' || c.op === 'quadraticCurveTo')).toBe(true)
+      expect(arcSprite.ctx.calls.some((c) => c.op === 'arcTo')).toBe(false)
+    }
   })
 
   it('renderFramedAsync：风格化开启时与同步同序（分条处理写回后再画齿孔）', async () => {

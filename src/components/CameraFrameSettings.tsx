@@ -162,7 +162,7 @@ export function CameraFrameSettings({ item, template }: CameraFrameSettingsProps
         </div>
       </div>
       <p className="camera-settings__hint">
-        相机名与拍摄参数默认读照片 EXIF；每项可单独显隐，留空同样不显示。模糊类型可选线性拖影（线条感）或高斯模糊；「应用至其他图片」只同步机型与版式，文字保留各图自身。
+        相机名与拍摄参数默认读照片 EXIF；每项可单独显隐，留空同样不显示。模糊类型可选线性拖影（线条感）或高斯模糊；多图时可用「应用至其他图片」同步机型与版式，文字保留各图自身。
         {hasExifText(exif) ? (
           <button
             type="button"

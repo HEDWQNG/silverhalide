@@ -11,6 +11,7 @@ import {
   type CollageLayout,
 } from '../lib/collage'
 import { getPreviewImage } from '../lib/image'
+import { collagePreviewShortEdge, usePreviewViewport } from '../lib/previewQuality'
 import { DEFAULT_JPEG_QUALITY, MIN_JPEG_QUALITY } from '../lib/render'
 import { saveTargetMessage } from '../lib/save'
 import { useCollageStore } from '../store/collage'
@@ -65,6 +66,7 @@ export function CollagePage() {
 
   const [mobileTab, setMobileTab] = useState<MobileToolTab>('layout')
   const [fullscreen, setFullscreen] = useState(false)
+  const previewViewport = usePreviewViewport()
   const [dragOver, setDragOver] = useState(false)
   const [format, setFormat] = useState<'jpeg' | 'png'>('jpeg')
   const [quality, setQuality] = useState(DEFAULT_JPEG_QUALITY)
@@ -107,6 +109,8 @@ export function CollagePage() {
 
   const aspect = getCollageAspectRatio(settings.aspectId)
   const outDims = collageCanvasSize(aspect, settings.exportShortEdge)
+  // 预览短边按展示尺寸 × DPR 估算（基准 960；大屏移动端 / 高 DPR 桌面端自动提高，全屏单独估算）
+  const previewShortEdge = collagePreviewShortEdge(previewViewport, aspect, fullscreen)
 
   const renderPreviewCanvas = useCallback(
     (sources: HTMLImageElement[]) => {
@@ -120,10 +124,10 @@ export function CollagePage() {
         })),
         slots,
         settings,
-        960,
+        previewShortEdge,
       )
     },
-    [items, activeLayout, settings],
+    [items, activeLayout, settings, previewShortEdge],
   )
 
   const handleExport = async () => {

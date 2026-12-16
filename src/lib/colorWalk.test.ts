@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
+import { normToPixels } from './crop'
 import {
+  COLOR_RATIO_DEFAULT,
+  COLOR_WALK_MIN_ASPECT,
+  SPLIT_MAX,
+  SPLIT_MIN,
   colorWalkAspect,
   colorWalkFileName,
   colorWalkOutputSize,
@@ -8,6 +13,7 @@ import {
   formatColorWalkDate,
   getTextColor,
   hexToRgb,
+  initialColorWalkLayout,
   lerpColor,
   pickColorPair,
   randomColorPair,
@@ -184,6 +190,104 @@ describe('ColorWalk 日期与尺寸', () => {
     expect(colorWalkFileName('My colors, My moments', 'png')).toBe('My-colors,-My-moments.png')
     expect(colorWalkFileName('  旅行 / 日记  ', 'png')).toBe('旅行-日记.png')
     expect(colorWalkFileName('', 'jpg')).toBe('color-walk.jpg')
+  })
+})
+
+describe('initialColorWalkLayout 初始化布局', () => {
+  const FULL = { x: 0, y: 0, w: 1, h: 1 }
+
+  it('成品宽高比下限为 9:16，默认分割基准为 50:50', () => {
+    expect(COLOR_WALK_MIN_ASPECT).toBe(9 / 16)
+    expect(COLOR_RATIO_DEFAULT).toBe(0.5)
+    expect(initialColorWalkLayout(4000, 3000).split).toBe(COLOR_RATIO_DEFAULT)
+  })
+
+  it('横图保持 50:50 + 整张照片（含超宽图）', () => {
+    expect(initialColorWalkLayout(4000, 3000)).toEqual({ split: 0.5, crop: FULL })
+    expect(initialColorWalkLayout(6000, 4000)).toEqual({ split: 0.5, crop: FULL })
+    expect(initialColorWalkLayout(5000, 3500)).toEqual({ split: 0.5, crop: FULL })
+    expect(initialColorWalkLayout(3000, 1000)).toEqual({ split: 0.5, crop: FULL })
+  })
+
+  it('3:4 竖图：分割降到 25:75，仍展示整张照片', () => {
+    expect(initialColorWalkLayout(3000, 4000)).toEqual({ split: 0.25, crop: FULL })
+    expect(initialColorWalkLayout(3024, 4032)).toEqual({ split: 0.25, crop: FULL })
+  })
+
+  it('9:16 竖图：分割触底 20:80，居中裁掉上下各 10% 高度', () => {
+    const { split, crop } = initialColorWalkLayout(2250, 4000)
+    expect(split).toBe(SPLIT_MIN)
+    expect(crop.x).toBe(0)
+    expect(crop.w).toBe(1)
+    expect(crop.h).toBeCloseTo(0.8, 9)
+    expect(crop.y).toBeCloseTo(0.1, 9)
+    // 像素级：裁剪区宽高比 × 照片区占比恰为 9:16
+    expect(colorWalkAspect(normToPixels(crop, 2250, 4000), split)).toBeCloseTo(9 / 16, 6)
+  })
+
+  it('更窄的竖图：同样触底 20% 并居中裁高，输出恰为 9:16', () => {
+    // 1:2 竖图：裁剪高度 = 0.5 / 0.703125 ≈ 0.711，上下各裁 ≈ 0.144
+    const tall = initialColorWalkLayout(2000, 4000)
+    expect(tall.split).toBe(SPLIT_MIN)
+    expect(tall.crop.x).toBe(0)
+    expect(tall.crop.w).toBe(1)
+    expect(tall.crop.h).toBeCloseTo(0.5 / 0.703125, 9)
+    expect(tall.crop.y).toBeCloseTo((1 - 0.5 / 0.703125) / 2, 9)
+    // 像素级验证（取整误差约 1e-4，容差放到 3 位）
+    expect(colorWalkAspect(normToPixels(tall.crop, 2000, 4000), tall.split)).toBeCloseTo(9 / 16, 3)
+
+    const veryTall = initialColorWalkLayout(1000, 4000)
+    expect(veryTall.split).toBe(SPLIT_MIN)
+    expect(veryTall.crop.h).toBeLessThan(0.5)
+    expect(colorWalkAspect(normToPixels(veryTall.crop, 1000, 4000), veryTall.split)).toBeCloseTo(9 / 16, 3)
+  })
+
+  it('正方形：分割降到 1 - 9/16 = 0.4375，整张照片，输出恰为 9:16', () => {
+    const layout = initialColorWalkLayout(4000, 4000)
+    expect(layout.split).toBe(1 - 9 / 16)
+    expect(layout.crop).toEqual(FULL)
+    expect(colorWalkAspect(normToPixels(layout.crop, 4000, 4000), layout.split)).toBeCloseTo(9 / 16, 6)
+  })
+
+  it('不变量：任意宽高比下成品不低于 9:16、分割在 20%–75%、只裁高度且居中', () => {
+    for (let aspect = 0.2; aspect <= 4; aspect += 0.013) {
+      const { split, crop } = initialColorWalkLayout(aspect, 1)
+      expect(split).toBeGreaterThanOrEqual(SPLIT_MIN)
+      expect(split).toBeLessThanOrEqual(SPLIT_MAX)
+      // 只裁高度：宽度始终为整张，上下对称
+      expect(crop.x).toBe(0)
+      expect(crop.w).toBe(1)
+      expect(crop.y).toBeGreaterThanOrEqual(0)
+      expect(crop.y + crop.h).toBeLessThanOrEqual(1 + 1e-9)
+      if (crop.h < 1) expect(crop.y).toBeCloseTo((1 - crop.h) / 2, 12)
+      // 裁剪区宽高比 × 照片区占比 = 成品宽高比
+      const outAspect = ((crop.w * aspect) / (crop.h * 1)) * (1 - split)
+      expect(outAspect).toBeGreaterThanOrEqual(COLOR_WALK_MIN_ASPECT - 1e-9)
+      // 一旦需要裁剪，输出就恰好落在下限
+      if (crop.h < 1) expect(outAspect).toBeCloseTo(COLOR_WALK_MIN_ASPECT, 9)
+      // 宽图（临界值 9:16 ÷ 50% = 1.125 以上留足余量）无需压低分割，保持默认 50:50 + 整图
+      if (aspect >= 1.2) {
+        expect(split).toBe(0.5)
+        expect(crop).toEqual(FULL)
+      }
+    }
+  })
+
+  it('defaultSplit 可指定基准，但仍受 9:16 与 20%–75% 约束', () => {
+    expect(initialColorWalkLayout(4000, 3000, 0.4)).toEqual({ split: 0.4, crop: FULL })
+    // 基准 40% 对 3:4 竖图仍超出 9:16 → 压到 25%
+    expect(initialColorWalkLayout(3000, 4000, 0.4).split).toBe(0.25)
+    // 基准 20% 对 3:4 竖图已够矮 → 保持 20% + 整图
+    expect(initialColorWalkLayout(3000, 4000, 0.2)).toEqual({ split: 0.2, crop: FULL })
+    // 基准 90% 超出上限 → 钳到 75%；4:3 下仍过长 → 进一步压到 1 - 9/16 ÷ 4/3
+    expect(initialColorWalkLayout(3000, 1000, 0.9)).toEqual({ split: SPLIT_MAX, crop: FULL })
+    expect(initialColorWalkLayout(4000, 3000, 0.9).split).toBeCloseTo(1 - (9 / 16) / (4 / 3), 12)
+  })
+
+  it('尺寸非法时退回默认分割 + 整图', () => {
+    expect(initialColorWalkLayout(0, 4000)).toEqual({ split: 0.5, crop: FULL })
+    expect(initialColorWalkLayout(4000, 0)).toEqual({ split: 0.5, crop: FULL })
+    expect(initialColorWalkLayout(Number.NaN, 4000)).toEqual({ split: 0.5, crop: FULL })
   })
 })
 
