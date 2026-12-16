@@ -190,7 +190,7 @@ console.log(`✓ 渲染管线：135=720x686 / XPan=720x388 / 纵向=720x756，�
 const px2 = await evalJS(`(async () => {
   const { renderFramed } = await import('/src/lib/render.ts')
   const { FILM_135_NORMAL, XPAN_NORMAL } = await import('/src/templates/presets.ts')
-  const { holeRects, imageRect, orientTemplate } = await import('/src/templates/geometry.ts')
+  const { holeRects, imageRect, orientTemplate, withPerfSettings } = await import('/src/templates/geometry.ts')
   const mk = (w, h) => {
     const c = document.createElement('canvas')
     c.width = w; c.height = h
@@ -198,19 +198,21 @@ const px2 = await evalJS(`(async () => {
     x.fillStyle = '#ff0000'; x.fillRect(0, 0, w, h)
     return c
   }
+  // 黑边两模板默认齿孔样式2（圆角孔 1.95×2.77mm），走与编辑页/导出相同的物化路径
+  const normal = withPerfSettings(FILM_135_NORMAL)
   const src = mk(3600, 2400)
   const crop = { x: 0, y: 0, width: 3600, height: 2400 }
-  const out = renderFramed(src, crop, FILM_135_NORMAL, { scale: 1 })
+  const out = renderFramed(src, crop, normal, { scale: 1 })
   const at = (c, x, y) => Array.from(c.getContext('2d').getImageData(x, y, 1, 1).data)
   const nonBlack = (p) => p[0] > 40 || p[1] > 40 || p[2] > 40
-  const img = imageRect(FILM_135_NORMAL, out.width, out.height)
-  const h0 = holeRects(FILM_135_NORMAL, out.width, out.height)[0]
-  // 外裁孔：外侧 2.2mm 被裁、仅露内侧 0.59mm，采样取露出段中点（完整孔中点已在画布外）
+  const img = imageRect(normal, out.width, out.height)
+  const h0 = holeRects(normal, out.width, out.height)[0]
+  // 外裁孔：外侧 2.2mm 被裁、样式2 孔高 2.77mm → 仅露内侧 0.57mm，采样取露出段中点（完整孔中点已在画布外）
   const visH = h0.y + h0.height
   const holeY = Math.round(visH / 2)
   const holeCX = Math.round(h0.x + h0.width / 2)
-  // 顶带孔间隙中心：应为纯黑片基
-  const bandX = Math.round(h0.x + h0.width + (475 - 198) / 2)
+  // 顶带孔间隙中心：应为纯黑片基（样式2 孔宽 1.95mm，孔间隙 4.75-1.95=2.8mm）
+  const bandX = Math.round(h0.x + h0.width + (475 - 195) / 2)
   // 无边字：黑带内侧（露出孔段以下至成像上缘 / 成像下缘至底排孔）整行纯黑
   let bandInk = 0
   for (let y = Math.round(visH) + 12; y < img.y - 4; y += 6) {
@@ -228,13 +230,13 @@ const px2 = await evalJS(`(async () => {
   // 外裁位置：顶排孔顶边齐平画布上边界（y=0 孔中心白）、孔间隙顶边黑
   const topWhite = at(out, holeCX, 0)
   const gapTop = at(out, bandX, 0)
-  // 露出高度：沿孔中心列向下扫到片基黑，应 ≈59px（0.59mm，含柔边过渡容差）
+  // 露出高度：沿孔中心列向下扫到片基黑，应 ≈57px（0.57mm，含柔边过渡容差）
   let exposedEnd = 0
   for (let y = 0; y < 200; y++) {
     const [r, g, b] = at(out, holeCX, y)
     if (r < 40 && g < 40 && b < 40) { exposedEnd = y; break }
   }
-  const pt = orientTemplate(FILM_135_NORMAL, 'portrait')
+  const pt = withPerfSettings(orientTemplate(FILM_135_NORMAL, 'portrait'))
   const srcP = mk(2400, 3600)
   const outP = renderFramed(srcP, { x: 0, y: 0, width: 2400, height: 3600 }, pt, { scale: 1 })
   const imgP = imageRect(pt, outP.width, outP.height)
@@ -242,7 +244,7 @@ const px2 = await evalJS(`(async () => {
   const visW = hp.x + hp.width
   const holeX = Math.round(visW / 2)
   const holeCY = Math.round(hp.y + hp.height / 2)
-  const pBandY = Math.round(hp.y + hp.height + (475 - 198) / 2)
+  const pBandY = Math.round(hp.y + hp.height + (475 - 195) / 2)
   const pTopWhite = at(outP, 0, holeCY)
   let pExposedEnd = 0
   for (let x = 0; x < 200; x++) {
@@ -264,8 +266,9 @@ const px2 = await evalJS(`(async () => {
     for (let y = imgP.y + imgP.height + 3; y < outP.height - 2; y += 2) if (nonBlack(at(outP, x, y))) pSideInk++
   }
   const srcX = mk(6500, 2400)
-  const outX = renderFramed(srcX, { x: 0, y: 0, width: 6500, height: 2400 }, XPAN_NORMAL, { scale: 1 })
-  const xRects = holeRects(XPAN_NORMAL, outX.width, outX.height)
+  const xpan = withPerfSettings(XPAN_NORMAL)
+  const outX = renderFramed(srcX, { x: 0, y: 0, width: 6500, height: 2400 }, xpan, { scale: 1 })
+  const xRects = holeRects(xpan, outX.width, outX.height)
   return {
     w: out.width, h: out.height,
     center: at(out, Math.round(out.width / 2), Math.round(out.height / 2)),
@@ -273,6 +276,7 @@ const px2 = await evalJS(`(async () => {
     band: at(out, bandX, holeY),
     corner: at(out, 2, 2),
     imgY: img.y, imgH: img.height,
+    holeW: h0.width, holeH: h0.height,
     cornerCut: at(out, img.x + 3, img.y + 3),
     edgeMid: at(out, img.x + 3, Math.round(img.y + img.height / 2)),
     pCornerCut: at(outP, imgP.x + 3, imgP.y + 3),
@@ -295,24 +299,25 @@ if (px2.bandInk !== 0) fail(`135 黑边黑带内侧存在边字墨迹 ${px2.band
 if (px2.sideInk !== 0) fail(`135 黑边侧黑边存在条码/小代码墨迹 ${px2.sideInk} 像素`)
 if (px2.topWhite.join() !== '255,255,255,255') fail(`135 黑边顶排孔顶边应齐平画布上边界（y=0 白），实际 ${px2.topWhite}`)
 if (px2.gapTop.join() !== '0,0,0,255') fail(`135 黑边顶边孔间隙应为黑片基，实际 ${px2.gapTop}`)
-if (px2.exposedEnd < 54 || px2.exposedEnd > 70) fail(`135 黑边齿孔露出高度应 ≈59px（0.59mm），实际 ${px2.exposedEnd}`)
+if (Math.abs(px2.holeW - 195) > 0.1 || Math.abs(px2.holeH - 277) > 0.1) fail(`135 黑边默认齿孔应为样式2（1.95×2.77mm），实际 ${px2.holeW.toFixed(2)}×${px2.holeH.toFixed(2)}px`)
+if (px2.exposedEnd < 52 || px2.exposedEnd > 64) fail(`135 黑边齿孔露出高度应 ≈57px（0.57mm，样式2），实际 ${px2.exposedEnd}`)
 if (px2.imgY !== 100 || px2.imgH !== 2400) fail(`135 黑边成像区未居中: y=${px2.imgY} h=${px2.imgH}`)
 if (px2.pW !== 2600 || px2.pH !== 3800) fail(`135 黑边纵向尺寸错误: ${px2.pW}x${px2.pH}（应 2600x3800）`)
 if (px2.pHole.join() !== '255,255,255,255') fail(`135 黑边纵向外裁齿孔露出段颜色错误: ${px2.pHole}`)
 if (px2.pBand.join() !== '0,0,0,255') fail(`135 黑边纵向黑带颜色错误: ${px2.pBand}`)
 if (px2.pImgX !== 100 || px2.pImgW !== 2400) fail(`135 黑边纵向成像区未居中: x=${px2.pImgX} w=${px2.pImgW}`)
 if (px2.pTopWhite.join() !== '255,255,255,255') fail(`135 黑边纵向左列孔应齐平画布左边界（x=0 白），实际 ${px2.pTopWhite}`)
-if (px2.pExposedEnd < 54 || px2.pExposedEnd > 70) fail(`135 黑边纵向齿孔露出宽度应 ≈59px，实际 ${px2.pExposedEnd}`)
+if (px2.pExposedEnd < 52 || px2.pExposedEnd > 64) fail(`135 黑边纵向齿孔露出宽度应 ≈57px（样式2），实际 ${px2.pExposedEnd}`)
 if (px2.pBandInk !== 0) fail(`135 黑边纵向黑带内侧存在边字墨迹 ${px2.pBandInk} 像素`)
 if (px2.pSideInk !== 0) fail(`135 黑边纵向上下黑边存在条码/小代码墨迹 ${px2.pSideInk} 像素`)
 if (px2.xW !== 6700 || px2.xH !== 2600) fail(`XPan 黑边导出尺寸错误: ${px2.xW}x${px2.xH}（应 6700x2600）`)
 if (px2.xHoles !== 28) fail(`XPan 黑边每排应 14 孔、上下共 28 孔，实际 ${px2.xHoles}`)
 if (!(px2.xFirstX > 0 && px2.xLastRight < px2.xW)) fail(`XPan 黑边 14 孔端孔应完整落画布内（首孔 x=${px2.xFirstX}，末孔右缘=${px2.xLastRight}，画布宽 ${px2.xW}）`)
-if (Math.abs(px2.xFirstX - 163.5) > 1 || Math.abs(px2.xW - px2.xLastRight - 163.5) > 1) fail(`XPan 黑边端留黑应 ≈163.5px（1.635mm），实际起端 ${px2.xFirstX} / 末端 ${px2.xW - px2.xLastRight}`)
+if (Math.abs(px2.xFirstX - 165) > 0.5 || Math.abs(px2.xW - px2.xLastRight - 165) > 0.5) fail(`XPan 黑边端留黑应 ≈165px（1.65mm，样式2 孔宽 1.95mm），实际起端 ${px2.xFirstX} / 末端 ${px2.xW - px2.xLastRight}`)
 if (px2.cornerCut.join() !== '0,0,0,255') fail(`135 黑边成像区四角应圆角（角内像素为黑片基），实际 ${px2.cornerCut}`)
 if (px2.edgeMid.join() !== '255,0,0,255') fail(`135 黑边成像区左缘中部应为照片内容，实际 ${px2.edgeMid}`)
 if (px2.pCornerCut.join() !== '0,0,0,255') fail(`135 黑边纵向成像区四角应圆角，实际 ${px2.pCornerCut}`)
-console.log(`✓ 黑边模板：135 黑边=3800x2600 / 纵向=2600x3800 / XPan 黑边=6700x2600（14 孔端孔完整、端留黑 1.635mm），片基纯黑、成像居中四角圆角、外裁齿孔仅露内侧 0.59mm 且齐平画布边界、横纵均无边字`)
+console.log(`✓ 黑边模板：135 黑边=3800x2600 / 纵向=2600x3800 / XPan 黑边=6700x2600（默认样式2：孔 1.95×2.77mm、14 孔端孔完整、端留黑 1.65mm），片基纯黑、成像居中四角圆角、外裁齿孔仅露内侧 0.57mm 且齐平画布边界、横纵均无边字`)
 
 // 1d) 入口页：流式边框卡片 + 每种边框各一张示例成品图（静态图直接展示，不过渲染管线）；编辑页控件不得出现在入口
 const entry = await evalJS(`(async () => {
@@ -364,10 +369,11 @@ if (!entry.focusable) fail('边框卡片应可键盘聚焦（Tab 进入后 Enter
 // 顺序与 GALLERY_TEMPLATES 一致：8 种编辑页边框在前（胶片条「135胶片条」插在 XPan 黑边之后），ColorWalk 海报殿后；
 // 下标与 entry.cards 对齐。没登记 file 的卡片 = 暂无示例成品图，舞台留空占位（卡片数与样图数分开断言）
 const EXPECT_ENTRY = [
-  { name: '135 全孔', ratio: '21:20', frame: 36.75 / 35, file: 'sample2_film-135.jpg' },
   { name: 'XPan 全孔', ratio: '13:7', frame: 65 / 35, file: 'sample1_xpan.jpg' },
   // 65:24 全孔样例 = 用户提供的成品图（原图 6048×2233）缩成 1440×532 的网页版
   { name: '65:24 全孔', ratio: '65:24', frame: 65 / 24, file: 'sample7_xpan-65-24.jpg' },
+  // 135 全孔排在主页第三位（顺位调整）
+  { name: '135 全孔', ratio: '21:20', frame: 36.75 / 35, file: 'sample2_film-135.jpg' },
   { name: '135 黑边', ratio: '3:2', frame: 38 / 26, file: 'sample3_film-135-normal.jpg' },
   { name: 'XPan 黑边', ratio: '65:24', frame: 67 / 26, file: 'sample4_xpan-normal.jpg' },
   // 135胶片条：独立编辑页，输出比例随张数与两侧保留宽度变化；
@@ -532,7 +538,7 @@ const flow = await evalJS(`(async () => {
   // 入口页先滚到下方：进入编辑页后应回到顶部
   window.scrollTo(0, 400)
   const scrolledBefore = window.scrollY
-  cards[0].click() // 135 全孔
+  cards.find((c) => c.querySelector('.tpl-card__name').textContent === '135 全孔').click()
   const c = document.createElement('canvas')
   c.width = 800; c.height = 600
   const cx = c.getContext('2d')
@@ -1326,13 +1332,13 @@ const roundTrip = await evalJS(`(async () => {
   await wait(900)
   replaced.secondValue = sel().value
 
-  // 删到只剩一张：应用按钮应禁用
+  // 删到只剩一张：没有其他图片时「应用至其他图片」整行隐藏
   document.querySelectorAll('.thumb__remove')[1].click()
   await wait(500)
   const lone = {
     thumbs: document.querySelectorAll('.thumb').length,
-    applyDisabled: document.querySelector('.panel__actions button').disabled,
-    note: document.querySelector('.panel__actions-note').textContent,
+    applyRowHidden: !document.querySelector('.panel__actions'),
+    applyButton: !!document.querySelector('.panel__actions button'),
   }
   return { left, resumed, afterCancel, replaced, lone }
 })()`)
@@ -1358,9 +1364,10 @@ if (ratioOf(roundTrip.replaced.firstPreview) <= 0 || Math.abs(ratioOf(roundTrip.
   fail(`新一批首图（XPan 黑边·横向）预览应 67:26，实际 ${roundTrip.replaced.firstPreview.w}x${roundTrip.replaced.firstPreview.h}`)
 }
 if (roundTrip.replaced.badges.length !== 0) fail(`新一批各图一致，不应有角标，实际 ${JSON.stringify(roundTrip.replaced.badges)}`)
-if (roundTrip.lone.thumbs !== 1 || !roundTrip.lone.applyDisabled) fail(`只剩一张图时「应用至其他图片」应禁用，实际 ${JSON.stringify(roundTrip.lone)}`)
-if (!roundTrip.lone.note.includes('没有其他图片')) fail(`只剩一张图时应有说明，实际「${roundTrip.lone.note}」`)
-console.log('✓ 入口往返：返回入口保留批次（提示 3 张、示例图正常显示）→ 继续编辑保留边框调整；取消替换保留原批次；确认替换后 2 张新图全部默认为入口所选「XPan 黑边」；单图时应用按钮禁用')
+if (roundTrip.lone.thumbs !== 1 || !roundTrip.lone.applyRowHidden || roundTrip.lone.applyButton) {
+  fail(`只剩一张图时应隐藏「应用至其他图片」按钮，实际 ${JSON.stringify(roundTrip.lone)}`)
+}
+console.log('✓ 入口往返：返回入口保留批次（提示 3 张、示例图正常显示）→ 继续编辑保留边框调整；取消替换保留原批次；确认替换后 2 张新图全部默认为入口所选「XPan 黑边」；单图时隐藏应用按钮')
 
 // 10) 大师边框2模板：1:1 预览、双滑块实时驱动、边框二隐藏黑线滑块、应用复制模板+滑块值（同模板也复制）、
 //     裁剪标题标注源图锁定比例、应用后调滑块回执失效
@@ -2058,8 +2065,9 @@ const editorUpgrade = await evalJS(`(async () => {
     edge: !!edgeInput()?.checked,
     edgeInPerf: !!q('.panel--crop .square-settings input[type=checkbox][aria-label="胶片边缘仿真"]'),
     edgeInStyle: !!q('.style-settings input[type=checkbox][aria-label="胶片边缘仿真"]'),
-    hdf: !!q('.style-settings input[type=checkbox][aria-label="HDF 高光"]')?.checked,
-    halation: !!q('.style-settings input[type=checkbox][aria-label="红晕"]')?.checked,
+    perfStyle: radios('齿孔样式').find((r) => r.getAttribute('aria-checked') === 'true')?.textContent.trim() ?? '',
+    hdf: !!q('.style-settings input[type=checkbox][aria-label="HDF 高光柔化"]')?.checked,
+    halation: !!q('.style-settings input[type=checkbox][aria-label="胶片光晕"]')?.checked,
     grain: !!q('.style-settings input[type=checkbox][aria-label="胶片颗粒"]')?.checked,
   })
   const film135Default = styleState()
@@ -2113,16 +2121,20 @@ const editorUpgrade = await evalJS(`(async () => {
 
   const switches = qa('.style-settings input[type=checkbox]:not([aria-label="胶片边缘仿真"])')
   const switchInfo = switches.map((c) => ({ label: c.getAttribute('aria-label'), checked: c.checked }))
-  const hdf = switches.find((c) => c.getAttribute('aria-label') === 'HDF 高光')
-  const hdfSlider = q('input[aria-label="HDF 高光强度"]')
-  const sliderDisabledOff = hdfSlider.disabled
+  const hdf = switches.find((c) => c.getAttribute('aria-label') === 'HDF 高光柔化')
+  const halationSwitch = switches.find((c) => c.getAttribute('aria-label') === '胶片光晕')
+  const grainSwitch = switches.find((c) => c.getAttribute('aria-label') === '胶片颗粒')
+  // 开关关闭时滑块行不渲染（不再以禁用滑块占位）
+  const sliderHiddenOff = !q('input[aria-label="HDF 高光柔化强度"]')
+  const sliderRowCountOff = qa('.style-settings__row').length
   before = draws
   hdf.click()
   await poll(() => draws > before || q('.preview-error'))
   const hdfRedraw = draws - before
-  const sliderDisabledOn = q('input[aria-label="HDF 高光强度"]').disabled
+  const hdfSliderOn = q('input[aria-label="HDF 高光柔化强度"]')
+  const sliderVisibleOn = !!hdfSliderOn && !hdfSliderOn.disabled
   before = draws
-  const range = q('input[aria-label="HDF 高光强度"]')
+  const range = hdfSliderOn
   // 绕过 React 值跟踪：原生 setter 写值后派发 input
   Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(range, '70')
   range.dispatchEvent(new Event('input', { bubbles: true }))
@@ -2130,10 +2142,31 @@ const editorUpgrade = await evalJS(`(async () => {
   const sliderRedraw = draws - before
   const sliderReadout = q('.style-settings__value')?.textContent ?? ''
   before = draws
-  switches.find((c) => c.getAttribute('aria-label') === '胶片颗粒').click()
+  grainSwitch.click()
   await poll(() => draws > before || q('.preview-error'))
   const grainRedraw = draws - before
-  const grainReadouts = qa('.style-settings__value').slice(2).map((n) => n.textContent)
+  const grainReadouts = qa('.style-settings__value').slice(1).map((n) => n.textContent)
+  const sliderStepsOn = qa('.style-settings input[type=range]').map((r) => ({
+    label: r.getAttribute('aria-label'),
+    step: r.step,
+  }))
+  // 胶片光晕开启：出现「光晕类型」两态切换、默认 CineStill 800T，可切到 PHOENIXⅡ 200 并重绘
+  before = draws
+  halationSwitch.click()
+  await poll(() => draws > before || q('.preview-error'))
+  const halationRedraw = draws - before
+  const halationTypeRadios = radios('光晕类型').map((r) => ({
+    text: r.textContent.trim(),
+    checked: r.getAttribute('aria-checked'),
+  }))
+  const halationSlider = q('input[aria-label="胶片光晕强度"]')
+  const halationSliderVisible = !!halationSlider && !halationSlider.disabled
+  const halationReadout = qa('.style-settings__value')[1]?.textContent ?? ''
+  before = draws
+  radios('光晕类型').find((r) => r.textContent.trim() === 'PHOENIXⅡ 200').click()
+  await poll(() => draws > before || q('.preview-error'))
+  const halationTypeRedraw = draws - before
+  const halationTypeAfter = radios('光晕类型').map((r) => r.getAttribute('aria-checked'))
 
   const otherCount = qa('.thumb').length - 1
   const apply = qa('.panel__actions button').find((b) => b.textContent.trim() === '应用至其他图片')
@@ -2174,8 +2207,16 @@ const editorUpgrade = await evalJS(`(async () => {
     style2Redraw,
     style1Redraw,
     switchInfo,
-    sliderDisabledOff,
-    sliderDisabledOn,
+    sliderHiddenOff,
+    sliderRowCountOff,
+    sliderVisibleOn,
+    sliderStepsOn,
+    halationRedraw,
+    halationTypeRadios,
+    halationSliderVisible,
+    halationReadout,
+    halationTypeRedraw,
+    halationTypeAfter,
     hdfRedraw,
     sliderRedraw,
     sliderReadout,
@@ -2200,11 +2241,11 @@ if (editorUpgrade.styleInitial.length !== 2 || editorUpgrade.styleInitial[0].tex
 if (!(editorUpgrade.style2Redraw > 0) || !(editorUpgrade.style1Redraw > 0)) {
   fail(`编辑页切换齿孔样式后应重绘预览，实际 样式2 +${editorUpgrade.style2Redraw} / 样式1 +${editorUpgrade.style1Redraw}`)
 }
-if (editorUpgrade.film135Default.edgeExists || editorUpgrade.film135Default.edge || editorUpgrade.film135Default.hdf || editorUpgrade.film135Default.halation || editorUpgrade.film135Default.grain) {
-  fail(`135 全孔不应出现边缘仿真开关或默认风格化，实际 ${JSON.stringify(editorUpgrade.film135Default)}`)
+if (editorUpgrade.film135Default.edgeExists || editorUpgrade.film135Default.edge || editorUpgrade.film135Default.perfStyle !== '样式1' || editorUpgrade.film135Default.hdf || editorUpgrade.film135Default.halation || editorUpgrade.film135Default.grain) {
+  fail(`135 全孔不应出现边缘仿真开关、应默认样式1 且无默认风格化，实际 ${JSON.stringify(editorUpgrade.film135Default)}`)
 }
-if (!editorUpgrade.borderDefault.state.edge || !editorUpgrade.borderDefault.state.edgeExists || editorUpgrade.borderDefault.state.hdf || editorUpgrade.borderDefault.state.halation || editorUpgrade.borderDefault.state.grain || !(editorUpgrade.borderDefault.redraw > 0)) {
-  fail(`135 黑边应默认打开「胶片边缘仿真」（颜色开关仍关）并因此重绘，实际 ${JSON.stringify(editorUpgrade.borderDefault)}`)
+if (!editorUpgrade.borderDefault.state.edge || !editorUpgrade.borderDefault.state.edgeExists || editorUpgrade.borderDefault.state.perfStyle !== '样式2' || editorUpgrade.borderDefault.state.hdf || editorUpgrade.borderDefault.state.halation || editorUpgrade.borderDefault.state.grain || !(editorUpgrade.borderDefault.redraw > 0)) {
+  fail(`135 黑边应默认打开「胶片边缘仿真」、默认齿孔样式2（颜色开关仍关）并因此重绘，实际 ${JSON.stringify(editorUpgrade.borderDefault)}`)
 }
 if (!editorUpgrade.borderDefault.state.edgeInPerf || editorUpgrade.borderDefault.state.edgeInStyle) {
   fail(`编辑页「胶片边缘仿真」应与齿孔样式同级（齿孔设置区），不在风格化面板，实际 ${JSON.stringify(editorUpgrade.borderDefault.state)}`)
@@ -2216,18 +2257,18 @@ if (editorUpgrade.edgeOff.state.edge || !(editorUpgrade.edgeOff.redraw > 0)) {
 if (!editorUpgrade.edgeOn.state.edge || !(editorUpgrade.edgeOn.redraw > 0)) {
   fail(`重新打开 135 黑边「胶片边缘仿真」后应重绘，实际 ${JSON.stringify(editorUpgrade.edgeOn)}`)
 }
-if (editorUpgrade.styleAfterTemplateRoundTrip.edgeExists || editorUpgrade.styleAfterTemplateRoundTrip.edge || editorUpgrade.styleAfterTemplateRoundTrip.hdf) {
-  fail(`切回 135 全孔后不应出现边缘仿真开关或保留默认风格化，实际 ${JSON.stringify(editorUpgrade.styleAfterTemplateRoundTrip)}`)
+if (editorUpgrade.styleAfterTemplateRoundTrip.edgeExists || editorUpgrade.styleAfterTemplateRoundTrip.edge || editorUpgrade.styleAfterTemplateRoundTrip.perfStyle !== '样式1' || editorUpgrade.styleAfterTemplateRoundTrip.hdf) {
+  fail(`切回 135 全孔后不应出现边缘仿真开关、应回到样式1 且不保留默认风格化，实际 ${JSON.stringify(editorUpgrade.styleAfterTemplateRoundTrip)}`)
 }
-const stepProblems = editorUpgrade.sliderSteps.style.filter((s) => s.step !== '5')
-if (editorUpgrade.sliderSteps.style.length !== 4 || stepProblems.length || editorUpgrade.sliderSteps.softness !== '5') {
-  fail(`风格化 / 齿孔柔化滑块 step 应全为 5，实际 ${JSON.stringify(editorUpgrade.sliderSteps)}`)
+const stepProblems = editorUpgrade.sliderStepsOn.filter((s) => s.step !== '5')
+if (editorUpgrade.sliderSteps.style.length !== 0 || editorUpgrade.sliderStepsOn.length !== 3 || stepProblems.length || editorUpgrade.sliderSteps.softness !== '5') {
+  fail(`默认全关时不应渲染风格化滑块，开启后滑块 step 应全为 5，实际 ${JSON.stringify(editorUpgrade.sliderSteps)} / ${JSON.stringify(editorUpgrade.sliderStepsOn)}`)
 }
 if (editorUpgrade.switchInfo.length !== 3 || editorUpgrade.switchInfo.some((s) => s.checked)) {
   fail(`编辑页应有三个默认关闭的风格化开关，实际 ${JSON.stringify(editorUpgrade.switchInfo)}`)
 }
-if (!editorUpgrade.sliderDisabledOff || editorUpgrade.sliderDisabledOn) {
-  fail(`HDF 强度滑块应默认禁用、打开开关后可用，实际 off=${editorUpgrade.sliderDisabledOff} on=${editorUpgrade.sliderDisabledOn}`)
+if (!editorUpgrade.sliderHiddenOff || editorUpgrade.sliderRowCountOff !== 0 || !editorUpgrade.sliderVisibleOn) {
+  fail(`HDF 强度滑块应关闭时不渲染、打开后可用，实际 hiddenOff=${editorUpgrade.sliderHiddenOff} rowsOff=${editorUpgrade.sliderRowCountOff} visibleOn=${editorUpgrade.sliderVisibleOn}`)
 }
 if (!(editorUpgrade.hdfRedraw > 0) || !(editorUpgrade.grainRedraw > 0) || !(editorUpgrade.sliderRedraw > 0)) {
   fail(`风格化开关 / 滑块应触发预览重绘，实际 HDF +${editorUpgrade.hdfRedraw} 颗粒 +${editorUpgrade.grainRedraw} 滑块 +${editorUpgrade.sliderRedraw}`)
@@ -2235,6 +2276,24 @@ if (!(editorUpgrade.hdfRedraw > 0) || !(editorUpgrade.grainRedraw > 0) || !(edit
 if (editorUpgrade.sliderReadout !== '70%') fail(`HDF 强度读数应为 70%，实际「${editorUpgrade.sliderReadout}」`)
 if (editorUpgrade.grainReadouts.join(',') !== '30,30') {
   fail(`胶片颗粒粗细 / 强度默认读数应为 30 / 30，实际 ${JSON.stringify(editorUpgrade.grainReadouts)}`)
+}
+if (!(editorUpgrade.halationRedraw > 0) || !(editorUpgrade.halationTypeRedraw > 0)) {
+  fail(`打开胶片光晕与切换光晕类型都应重绘预览，实际 +${editorUpgrade.halationRedraw} / +${editorUpgrade.halationTypeRedraw}`)
+}
+if (
+  JSON.stringify(editorUpgrade.halationTypeRadios) !==
+  JSON.stringify([
+    { text: 'CineStill 800T', checked: 'true' },
+    { text: 'PHOENIXⅡ 200', checked: 'false' },
+  ])
+) {
+  fail(`光晕类型应默认选中 CineStill 800T，实际 ${JSON.stringify(editorUpgrade.halationTypeRadios)}`)
+}
+if (!editorUpgrade.halationSliderVisible || editorUpgrade.halationReadout !== '55%') {
+  fail(`胶片光晕强度滑块应可用且默认 55%，实际 visible=${editorUpgrade.halationSliderVisible} readout=${editorUpgrade.halationReadout}`)
+}
+if (JSON.stringify(editorUpgrade.halationTypeAfter) !== '["false","true"]') {
+  fail(`切换到 PHOENIXⅡ 200 后应选中该项，实际 ${JSON.stringify(editorUpgrade.halationTypeAfter)}`)
 }
 if (editorUpgrade.errAfterStyle) fail(`风格化预览不应报错：「${editorUpgrade.errAfterStyle}」`)
 if (!editorUpgrade.applyReceipt.includes('已套用到其他 ' + editorUpgrade.otherCount + ' 张图片')) {
@@ -2247,8 +2306,8 @@ if (editorUpgrade.afterCancel !== editorUpgrade.beforeClear) fail('清空确认�
 if (!editorUpgrade.emptyAfterClear) fail('编辑页确认清空后应回到空状态')
 if (editorUpgrade.entryButtons.includes('继续编辑')) fail('编辑页清空后入口页不应再出现「继续编辑」')
 console.log(
-  `✓ 编辑页：齿孔样式 1/2 切换重绘预览；风格化三开关默认关，HDF 强度滑块关闭时禁用、打开可用，开关/滑块重绘；` +
-    `应用至其他图片回执「${editorUpgrade.applyReceipt}」；清空确认框（无「以后不再提示」、焦点取消、取消不减、确认回空状态）`,
+  `✓ 编辑页：齿孔样式 1/2 切换重绘预览；风格化三开关默认关，滑块只在开启时渲染，HDF 高光柔化 / 胶片光晕 / 颗粒开关与滑块重绘；` +
+    `胶片光晕可选 CineStill 800T / PHOENIXⅡ 200 并重绘；应用至其他图片回执「${editorUpgrade.applyReceipt}」；清空确认框（无「以后不再提示」、焦点取消、取消不减、确认回空状态）`,
 )
 
 // 11d) 片条页：齿孔样式整条生效、竖图默认竖视图 / 切回横视图、两个预览风格化、应用至其他图片、清空
@@ -2329,11 +2388,12 @@ const stripUpgrade = await evalJS(`(async () => {
   const edgeInHolesPanel = !!q('.strip-page .collage-side > .panel:first-child .square-settings input[type=checkbox][aria-label="胶片边缘仿真"]')
   const edgeInStyle = !!q('.strip-page .style-settings input[type=checkbox][aria-label="胶片边缘仿真"]')
   const edgeHintPresent = document.body.innerText.includes('画幅边缘轻微起伏')
-  const styleSwitchesDefault = ['HDF 高光', '红晕', '胶片颗粒'].map(
+  const styleSwitchesDefault = ['HDF 高光柔化', '胶片光晕', '胶片颗粒'].map(
     (label) => q('.strip-page .style-settings input[type=checkbox][aria-label="' + label + '"]')?.checked ?? false,
   )
+  const loopDefault = q('.strip-page .strip-check input[type=checkbox]')?.checked ?? false
   resetCounts()
-  const hdf = q('.strip-page .style-settings input[type=checkbox][aria-label="HDF 高光"]')
+  const hdf = q('.strip-page .style-settings input[type=checkbox][aria-label="HDF 高光柔化"]')
   hdf.click()
   await poll(() => stageDraws > 0 && cellDraws > 0, 12000)
   const styleRedraw = { stage: stageDraws, cell: cellDraws }
@@ -2365,6 +2425,14 @@ const stripUpgrade = await evalJS(`(async () => {
   await poll(() => stageDraws > 0 && cellDraws > 0, 12000)
   const perfRedraw = { stage: stageDraws, cell: cellDraws }
   const style2Checked = styleRadios.find((r) => r.textContent.trim() === '样式2').getAttribute('aria-checked')
+
+  // 没有其他图片时「应用至其他图片」整行隐藏：删到只剩 1 张再检查（随后清空回空状态）
+  while (qa('.strip-page .thumb').length > 1) {
+    qa('.strip-page .thumb__remove')[0].click()
+    await wait(250)
+  }
+  const loneApplyRowHidden = !q('.strip-page .panel__actions')
+  const loneThumbs = qa('.strip-page .thumb').length
 
   const countBeforeClear = qa('.strip-page .thumb').length
   const clearBtn = qa('.strip-page button').find((b) => b.textContent.trim() === '清空')
@@ -2403,6 +2471,7 @@ const stripUpgrade = await evalJS(`(async () => {
     edgeInStyle,
     edgeHintPresent,
     styleSwitchesDefault,
+    loopDefault,
     edgeOffRedraw,
     edgeOnRedraw,
     overlaysAfterStyle,
@@ -2411,6 +2480,8 @@ const stripUpgrade = await evalJS(`(async () => {
     applyCount,
     perfRedraw,
     style2Checked,
+    loneApplyRowHidden,
+    loneThumbs,
     dialogMessage,
     dialogHasDontAsk,
     focusOnCancel,
@@ -2441,8 +2512,9 @@ if (!(stripUpgrade.styleRedraw.stage > 0) || !(stripUpgrade.styleRedraw.cell > 0
   fail(`片条页打开风格化应重绘两个预览且不残留加载遮罩，实际 ${JSON.stringify(stripUpgrade.styleRedraw)} / ${stripUpgrade.overlaysAfterStyle}`)
 }
 if (!stripUpgrade.edgeSimDefault || stripUpgrade.styleSwitchesDefault.some(Boolean)) {
-  fail(`135片条应默认打开「胶片边缘仿真」，HDF / 红晕 / 颗粒颜色开关默认关，实际 ${JSON.stringify(stripUpgrade.styleSwitchesDefault)}`)
+  fail(`135片条应默认打开「胶片边缘仿真」，HDF 高光柔化 / 胶片光晕 / 颗粒颜色开关默认关，实际 ${JSON.stringify(stripUpgrade.styleSwitchesDefault)}`)
 }
+if (!stripUpgrade.loopDefault) fail('135片条「首尾相连」应默认勾选')
 if (!stripUpgrade.edgeInHolesPanel || stripUpgrade.edgeInStyle) {
   fail(`片条页「胶片边缘仿真」应放在「齿孔」面板与齿孔样式同级，不在风格化面板，实际 inHoles=${stripUpgrade.edgeInHolesPanel} inStyle=${stripUpgrade.edgeInStyle}`)
 }
@@ -2458,6 +2530,9 @@ if (stripUpgrade.applyNoteBefore !== '只同步风格化设置' || stripUpgrade.
 }
 if (!(stripUpgrade.perfRedraw.stage > 0) || !(stripUpgrade.perfRedraw.cell > 0) || stripUpgrade.style2Checked !== 'true') {
   fail(`片条页切换整条齿孔样式后两个预览应重绘，实际 ${JSON.stringify(stripUpgrade.perfRedraw)} / ${stripUpgrade.style2Checked}`)
+}
+if (stripUpgrade.loneThumbs !== 1 || !stripUpgrade.loneApplyRowHidden) {
+  fail(`片条页只剩一张图时应隐藏「应用至其他图片」，实际 thumbs=${stripUpgrade.loneThumbs} hidden=${stripUpgrade.loneApplyRowHidden}`)
 }
 if (!stripUpgrade.dialogMessage.includes('清空后将移除全部 ' + stripUpgrade.countBeforeClear + ' 张图片') || stripUpgrade.dialogHasDontAsk !== 0 || !stripUpgrade.focusOnCancel) {
   fail(`片条页清空确认框不符：${JSON.stringify(stripUpgrade)}`)
@@ -2611,7 +2686,9 @@ const mobileUi = await evalJS(`(async () => {
   const touch = matchMedia('(hover: none) and (pointer: coarse)').matches
   const input = document.querySelector('.tpl-grid input[type=file]')
   input.click = () => {}
-  document.querySelectorAll('.tpl-card')[0].click()
+  [...document.querySelectorAll('.tpl-card')]
+    .find((c) => c.querySelector('.tpl-card__name')?.textContent === '135 全孔')
+    .click()
   const c = document.createElement('canvas')
   c.width = 800; c.height = 600
   const cx = c.getContext('2d')
@@ -2663,7 +2740,7 @@ const limit10 = await evalJS(`(async () => {
   // 普通边框：入口卡片一次选 12 张
   let input = q('.tpl-grid input[type=file]')
   input.click = () => {}
-  qa('.tpl-card')[0].click()
+  qa('.tpl-card').find((card) => card.querySelector('.tpl-card__name')?.textContent === '135 全孔').click()
   let dt = new DataTransfer()
   for (const f of files) dt.items.add(f)
   input.files = dt.files

@@ -2,6 +2,7 @@ import { PERF_SOFTNESS_DEFAULT, PERF_SOFTNESS_MAX } from '../templates/presets'
 import type { FilmTemplate, PerfStyleId } from '../templates/types'
 import { defaultStyleSettingsForTemplate } from '../lib/filmStyle'
 import { useStore, type ImageItem } from '../store/useStore'
+import { ToggleSwitch } from './ToggleSwitch'
 import { TwoOptionToggle } from './TwoOptionToggle'
 
 interface PerfSettingsProps {
@@ -18,7 +19,8 @@ export function PerfSettings({ item, template }: PerfSettingsProps) {
   const setItemStyleSettings = useStore((s) => s.setItemStyleSettings)
   if (!template.perf) return null
   const softness = item.perfSettings?.softness ?? template.perf.softness ?? PERF_SOFTNESS_DEFAULT
-  const style = item.perfSettings?.style ?? 1
+  // 当前有效齿孔样式：逐图设置优先，其次模板默认（135 黑边 / XPan 黑边默认样式2），都没有则为样式1
+  const style = item.perfSettings?.style ?? template.perf?.style ?? 1
   const styleSettings = item.styleSettings ?? defaultStyleSettingsForTemplate(item.templateId)
   return (
     <div className="square-settings">
@@ -38,12 +40,10 @@ export function PerfSettings({ item, template }: PerfSettingsProps) {
       {template.imageArea && (
         <label className="square-settings__row">
           <span className="square-settings__label">胶片边缘仿真</span>
-          <input
-            type="checkbox"
-            className="square-settings__check"
+          <ToggleSwitch
+            label="胶片边缘仿真"
             checked={styleSettings.edgeSimulation}
             onChange={(e) => setItemStyleSettings(item.id, { edgeSimulation: e.target.checked })}
-            aria-label="胶片边缘仿真"
           />
         </label>
       )}

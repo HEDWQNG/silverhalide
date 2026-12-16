@@ -43,8 +43,10 @@ export default function App() {
   // 返回键监听只注册一次，用 ref 读取当前页面避免闭包快照
   const viewRef = useRef(view)
   viewRef.current = view
-  // 逐张边框的导入没有任何 store 忙状态：只记一个界面用的「导入中」，入口对应卡片据此盖加载遮罩
-  const [batchImporting, setBatchImporting] = useState(false)
+  // 逐张边框的导入没有任何 store 忙状态：只记一个界面用的「导入中」（正在导入的模板 id，null 为空闲）。
+  // 入口只给被点击的那张卡片盖加载遮罩；ref 同步占位，导入期间不接受新的逐张边框导入
+  const [batchImporting, setBatchImporting] = useState<string | null>(null)
+  const batchImportingRef = useRef<string | null>(null)
   // 观片台自己消化的最上层浮层（关闭菜单 / 对话框），返回 true 时返回键不再切换页面
   const lighttableBackRef = useRef<(() => boolean) | null>(null)
   // 胶片条导出中消化返回键（规则：导出期间「返回入口」禁用）
@@ -138,28 +140,37 @@ export default function App() {
 
   // 入口页选定边框并发起一批新图片；成功导入后才进入编辑页
   const startBatch = async (templateId: string, files: File[]) => {
+    // 同一时刻只允许一批逐张边框导入：否则第二批会改写 store 的入口边框，
+    // 让第一批图片套错边框，且先结束的一批会把后一批的 loading 提前撤掉
+    if (batchImportingRef.current !== null) return
+    // 同步占位（确认框期间也挡住并发导入）；加载遮罩仍等确认通过后再显示
+    batchImportingRef.current = templateId
     setEntryError('')
     clearStripNotice()
-    // 新一批会替换正在编辑的图片，裁剪调整无法恢复：先确认（可勾选「以后不再提示」）
-    const count = useStore.getState().items.length
-    if (
-      count > 0 &&
-      !(await askConfirm(
-        `导入新图片将替换正在编辑的 ${count} 张图片（含裁剪调整），是否继续？`,
-        REPLACE_CONFIRM_KEY,
-      ))
-    ) {
-      return
-    }
-    // 导入是耗时操作：成功、失败、一张都没导进来都撤加载态
-    setBatchImporting(true)
     try {
+      // 新一批会替换正在编辑的图片，裁剪调整无法恢复：先确认（可勾选「以后不再提示」）
+      const count = useStore.getState().items.length
+      if (
+        count > 0 &&
+        !(await askConfirm(
+          `导入新图片将替换正在编辑的 ${count} 张图片（含裁剪调整），是否继续？`,
+          REPLACE_CONFIRM_KEY,
+        ))
+      ) {
+        return
+      }
+      // 导入是耗时操作：只给被点击的这张卡片盖加载态；成功、失败、一张都没导进来都撤
+      setBatchImporting(templateId)
       if (await useStore.getState().startBatch(templateId, files)) {
         // 导入期间用户可能已进入 ColorWalk：不要覆盖当前页面
         if (viewRef.current === 'entry') setView('editor')
       }
     } finally {
-      setBatchImporting(false)
+      // 只撤销自己占据的导入态（防御性：正常情况下同一时刻只有一批）
+      if (batchImportingRef.current === templateId) {
+        batchImportingRef.current = null
+        setBatchImporting(null)
+      }
     }
   }
 

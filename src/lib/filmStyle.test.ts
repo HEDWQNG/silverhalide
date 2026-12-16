@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DEFAULT_HALATION_TYPE,
   DEFAULT_STYLE_SETTINGS,
   EDGE_SIMULATION_STYLE,
   EDGE_SIMULATION_TEMPLATE_IDS,
@@ -14,7 +15,7 @@ import {
   styleSeedFromId,
   styleSettingsEqual,
 } from './filmStyle'
-import type { StyleSettings } from '../templates/types'
+import type { HalationType, StyleSettings } from '../templates/types'
 
 function pixels(w: number, h: number, rgba: [number, number, number, number] = [0, 0, 0, 255]): Uint8ClampedArray {
   const data = new Uint8ClampedArray(w * h * 4)
@@ -61,12 +62,26 @@ function style(patch: Partial<StyleSettings>): StyleSettings {
   return { ...DEFAULT_STYLE_SETTINGS, ...patch }
 }
 
+function total(data: Uint8ClampedArray): number {
+  let sum = 0
+  for (let i = 0; i < data.length; i++) sum += data[i]
+  return sum
+}
+
+/** 两种光晕类型：CineStill 800T 红晕（默认）与 PHOENIXⅡ 200 黄晕 */
+const HALATION_TYPES: ReadonlyArray<[string, HalationType]> = [
+  ['CineStill 800T 红晕', 'cinestill-800t'],
+  ['PHOENIXⅡ 200 黄晕', 'phoenix-200'],
+]
+
 describe('filmStyle 默认值与设置工具', () => {
-  it('默认三个开关全关、数值为 40 / 55 / 30 / 30；全部关闭时不活跃', () => {
+  it('默认三个开关全关、数值为 40 / 55 / 30 / 30、光晕类型为 CineStill 800T；全部关闭时不活跃', () => {
+    expect(DEFAULT_HALATION_TYPE).toBe('cinestill-800t')
     expect(DEFAULT_STYLE_SETTINGS).toEqual({
       hdf: false,
       hdfAmount: 40,
       halation: false,
+      halationType: 'cinestill-800t',
       halationAmount: 55,
       grain: false,
       grainSize: 30,
@@ -96,10 +111,24 @@ describe('filmStyle 默认值与设置工具', () => {
     })
   })
 
-  it('styleSettingsEqual 逐字段比较；styleSeedFromId 稳定且不同 id 不同', () => {
+  it('clampStyleSettings 光晕类型：两个合法值原样保留，非法值 / 缺省回落默认 CineStill 800T', () => {
+    expect(clampStyleSettings({ halationType: 'cinestill-800t' }).halationType).toBe('cinestill-800t')
+    expect(clampStyleSettings({ halationType: 'phoenix-200' }).halationType).toBe('phoenix-200')
+    expect(clampStyleSettings().halationType).toBe(DEFAULT_HALATION_TYPE)
+    expect(clampStyleSettings({ halationType: undefined }).halationType).toBe(DEFAULT_HALATION_TYPE)
+    // 运行时混入的非法值（类型层面被绕过）同样回落
+    expect(clampStyleSettings({ halationType: 'red' as unknown as HalationType }).halationType).toBe(DEFAULT_HALATION_TYPE)
+    expect(clampStyleSettings({ halationType: null as unknown as HalationType }).halationType).toBe(DEFAULT_HALATION_TYPE)
+  })
+
+  it('styleSettingsEqual 逐字段比较（含光晕类型）；styleSeedFromId 稳定且不同 id 不同', () => {
     expect(styleSettingsEqual(DEFAULT_STYLE_SETTINGS, { ...DEFAULT_STYLE_SETTINGS })).toBe(true)
     expect(styleSettingsEqual(DEFAULT_STYLE_SETTINGS, { ...DEFAULT_STYLE_SETTINGS, grain: true })).toBe(false)
     expect(styleSettingsEqual(DEFAULT_STYLE_SETTINGS, { ...DEFAULT_STYLE_SETTINGS, edgeSimulation: true })).toBe(false)
+    expect(styleSettingsEqual(DEFAULT_STYLE_SETTINGS, { ...DEFAULT_STYLE_SETTINGS, halationType: 'phoenix-200' })).toBe(false)
+    const yellow = style({ halation: true, halationType: 'phoenix-200' })
+    expect(styleSettingsEqual(yellow, { ...yellow })).toBe(true)
+    expect(styleSettingsEqual(yellow, { ...yellow, halationType: 'cinestill-800t' })).toBe(false)
     expect(styleSettingsEqual(undefined, undefined)).toBe(true)
     expect(styleSettingsEqual(undefined, DEFAULT_STYLE_SETTINGS)).toBe(false)
     expect(styleSeedFromId('img-1')).toBe(styleSeedFromId('img-1'))
@@ -133,7 +162,40 @@ describe('胶片边缘仿真开关默认值', () => {
   })
 })
 
-describe('HDF 高光 / 红晕 / 颗粒', () => {
+/** 光晕基准图宽高：96×96 纯黑底，中间一枚 8×16 白色亮核（x 44..51，y 40..55） */
+const HALATION_SCENE_W = 96
+const HALATION_SCENE_H = 96
+
+/** 新建一张光晕基准图（未处理） */
+function halationBase(): Uint8ClampedArray {
+  const base = pixels(HALATION_SCENE_W, HALATION_SCENE_H, [0, 0, 0, 255])
+  fillRect(base, HALATION_SCENE_W, 44, 40, 8, 16, [255, 255, 255, 255])
+  return base
+}
+
+/** 只开胶片光晕（强度 55）跑一遍光晕基准图，返回处理后的像素 */
+function halationScene(halationType: HalationType): Uint8ClampedArray {
+  const out = halationBase()
+  applyStylePixels(out, HALATION_SCENE_W, HALATION_SCENE_H, style({ halation: true, halationAmount: 55, halationType }), 1)
+  return out
+}
+
+/** HDF + 光晕 + 颗粒全开时的基准图：96×72 底色 + 暖色亮块 + 逐像素扰动 */
+function combinedSceneBase(): Uint8ClampedArray {
+  const w = 96
+  const h = 72
+  const base = pixels(w, h, [20, 40, 60, 255])
+  fillRect(base, w, 30, 24, 20, 20, [240, 190, 130, 255])
+  for (let i = 0; i < base.length; i += 4) {
+    base[i] = (base[i] + (i / 4) % 41) & 255
+  }
+  return base
+}
+
+const COMBINED_W = 96
+const COMBINED_H = 72
+
+describe('HDF 高光柔化 / 胶片光晕 / 颗粒', () => {
   it('三项全关时逐字节不变（同步与异步都不改）', async () => {
     const w = 40
     const h = 30
@@ -166,22 +228,57 @@ describe('HDF 高光 / 红晕 / 颗粒', () => {
     expect(at(out60, w, 2, 2)).toEqual(at(base, w, 2, 2))
   })
 
-  it('红晕：亮核旁暗侧 R > G > B，亮核保持白色，远处不变', () => {
-    const w = 96
-    const h = 96
-    const base = pixels(w, h, [0, 0, 0, 255])
-    fillRect(base, w, 44, 40, 8, 16, [255, 255, 255, 255])
-    const out = new Uint8ClampedArray(base)
-    applyStylePixels(out, w, h, style({ halation: true, halationAmount: 55 }), 1)
-    const near = at(out, w, 53, 48)
+  it.each(HALATION_TYPES)('胶片光晕（%s）：亮核旁暗侧 R > G > B，亮核保持白色，远处不变', (_name, halationType) => {
+    const out = halationScene(halationType)
+    const near = at(out, HALATION_SCENE_W, 53, 48)
     expect(near[0]).toBeGreaterThan(near[1])
     expect(near[1]).toBeGreaterThan(near[2])
     expect(near[0]).toBeGreaterThan(0)
-    expect(at(out, w, 48, 48)).toEqual([255, 255, 255, 255])
-    expect(at(out, w, 0, 0)).toEqual([0, 0, 0, 255])
+    expect(at(out, HALATION_SCENE_W, 48, 48)).toEqual([255, 255, 255, 255])
+    expect(at(out, HALATION_SCENE_W, 0, 0)).toEqual([0, 0, 0, 255])
   })
 
-  it('红晕：极小的 2×2 白点周围也有红色溢出（逐像素能量再汇总，不先缩小）', () => {
+  it('默认 CineStill 800T 红晕输出与引入光晕类型前的历史口径逐字节一致（硬编码基线已用旧实现独立核对）', () => {
+    const out = halationScene(DEFAULT_HALATION_TYPE)
+    expect(at(out, HALATION_SCENE_W, 53, 48)).toEqual([119, 20, 4, 255])
+    expect(at(out, HALATION_SCENE_W, 53, 56)).toEqual([86, 15, 3, 255])
+    expect(at(out, HALATION_SCENE_W, 43, 48)).toEqual([154, 26, 5, 255])
+    expect(total(out)).toBe(2465124)
+    // 运行时设置对象缺 halationType 时同样按默认红晕处理
+    const missingType = style({ halation: true, halationAmount: 55 })
+    delete (missingType as Partial<StyleSettings>).halationType
+    const fallback = halationBase()
+    applyStylePixels(fallback, HALATION_SCENE_W, HALATION_SCENE_H, missingType, 1)
+    expect(fallback).toEqual(out)
+  })
+
+  it('PHOENIXⅡ 200 黄晕：暗侧 R 与红晕逐字节相同，G 明显抬高、B 略高，整体 R > G > B', () => {
+    const red = halationScene('cinestill-800t')
+    const yellow = halationScene('phoenix-200')
+    expect(at(yellow, HALATION_SCENE_W, 53, 48)).toEqual([119, 89, 14, 255])
+    expect(at(yellow, HALATION_SCENE_W, 53, 56)).toEqual([86, 64, 10, 255])
+    expect(at(yellow, HALATION_SCENE_W, 43, 48)).toEqual([154, 115, 18, 255])
+    expect(total(yellow)).toBe(2474568)
+    for (const [x, y] of [[53, 48], [53, 56], [43, 48], [50, 38]] as const) {
+      const r = at(red, HALATION_SCENE_W, x, y)
+      const yl = at(yellow, HALATION_SCENE_W, x, y)
+      // 两种类型共用同一张高光场，R 通道权重都是 1：R 逐字节相同
+      expect(yl[0]).toBe(r[0])
+      expect(yl[1]).toBeGreaterThan(r[1] * 3)
+      expect(yl[2]).toBeGreaterThan(r[2])
+      expect(yl[1]).toBeGreaterThan(yl[2])
+    }
+    // 黄晕同样不碰亮核与远处
+    expect(at(yellow, HALATION_SCENE_W, 48, 48)).toEqual([255, 255, 255, 255])
+    expect(at(yellow, HALATION_SCENE_W, 0, 0)).toEqual([0, 0, 0, 255])
+  })
+
+  it('运行时混入非法光晕类型时回落默认红晕（输出与 cinestill-800t 逐字节一致）', () => {
+    const out = halationScene('red' as unknown as HalationType)
+    expect(out).toEqual(halationScene('cinestill-800t'))
+  })
+
+  it('胶片光晕（红晕）：极小的 2×2 白点周围也有红色溢出（逐像素能量再汇总，不先缩小）', () => {
     const w = 160
     const h = 160
     const base = pixels(w, h, [0, 0, 0, 255])
@@ -198,7 +295,7 @@ describe('HDF 高光 / 红晕 / 颗粒', () => {
     expect(found).toBe(true)
   })
 
-  it('红晕门控取处理前亮度：HDF 开启不会把亮核自身染红', () => {
+  it('胶片光晕门控取处理前亮度：HDF 开启不会把亮核自身染红', () => {
     const w = 64
     const h = 64
     const base = pixels(w, h, [4, 4, 4, 255])
@@ -253,18 +350,19 @@ describe('HDF 高光 / 红晕 / 颗粒', () => {
     expect(fine).not.toEqual(coarse)
   })
 
-  it('同步与分条异步逐字节一致，且异步会多次让出主线程', async () => {
-    const w = 96
-    const h = 72
-    const base = pixels(w, h, [20, 40, 60, 255])
-    fillRect(base, w, 30, 24, 20, 20, [240, 190, 130, 255])
-    for (let i = 0; i < base.length; i += 4) {
-      base[i] = (base[i] + (i / 4) % 41) & 255
-    }
+  /** 三项全开基准图的总和对：默认红晕钉死于引入光晕类型之前；黄晕为本次新增口径 */
+  const COMBINED_TOTAL: Record<HalationType, number> = {
+    'cinestill-800t': 2896156,
+    'phoenix-200': 2910433,
+  }
+
+  it.each(HALATION_TYPES)('三项全开（%s）：同步与分条异步逐字节一致、总和对不变，且异步会多次让出主线程', async (_name, halationType) => {
+    const base = combinedSceneBase()
     const settings = style({
       hdf: true,
       hdfAmount: 40,
       halation: true,
+      halationType,
       halationAmount: 55,
       grain: true,
       grainSize: 35,
@@ -272,15 +370,16 @@ describe('HDF 高光 / 红晕 / 颗粒', () => {
     })
     const sync = new Uint8ClampedArray(base)
     const async = new Uint8ClampedArray(base)
-    applyStylePixels(sync, w, h, settings, 777)
+    applyStylePixels(sync, COMBINED_W, COMBINED_H, settings, 777)
     let yields = 0
-    await applyStylePixelsAsync(async, w, h, settings, 777, {
+    await applyStylePixelsAsync(async, COMBINED_W, COMBINED_H, settings, 777, {
       sliceMs: 0,
       yieldFn: () => {
         yields += 1
       },
     })
     expect(async).toEqual(sync)
+    expect(total(sync)).toBe(COMBINED_TOTAL[halationType])
     expect(yields).toBeGreaterThan(10)
   })
 })

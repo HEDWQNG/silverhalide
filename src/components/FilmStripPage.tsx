@@ -25,6 +25,7 @@ import {
 import { canPickDirectory, needsDirectoryPicker, pickDirectory } from '../lib/export'
 import { EDGE_SIMULATION_STYLE, styleSettingsEqual } from '../lib/filmStyle'
 import { isMobileUi } from '../lib/platform'
+import { stripCropPreviewMaxEdge, usePreviewViewport } from '../lib/previewQuality'
 import { DEFAULT_JPEG_QUALITY, MIN_JPEG_QUALITY } from '../lib/render'
 import { saveTargetMessage } from '../lib/save'
 import type { PerfStyleId, StyleSettings } from '../templates/types'
@@ -36,6 +37,7 @@ import { FilmStripPreview } from './FilmStripPreview'
 import { LoadingOverlay } from './LoadingOverlay'
 import { SortableThumbStrip } from './SortableThumbStrip'
 import { StyleSettings as StyleSettingsPanel } from './StyleSettings'
+import { ToggleSwitch } from './ToggleSwitch'
 import { TwoOptionToggle } from './TwoOptionToggle'
 
 /** 画幅宽度（mm）：两侧保留宽度的毫米换算用 */
@@ -71,12 +73,14 @@ function ApplyStyleToOthers({ itemId, count, disabled }: ApplyStyleToOthersProps
   const unchanged = !!applied && styleSettingsEqual(applied.styleSettings, styleSettings)
   const receipt = unchanged ? `已套用到其他 ${applied.count} 张图片` : ''
   const otherCount = Math.max(0, count - 1)
+  // 没有其他图片时整行隐藏（无可套用对象，不再以禁用按钮占位）
+  if (otherCount === 0) return null
   return (
     <div className="panel__actions">
       <button
         type="button"
         className="btn btn--small"
-        disabled={disabled || otherCount === 0}
+        disabled={disabled}
         title="把当前图片的风格化设置套用到其余全部图片，不同步横竖视图、取景与顺序"
         onClick={() => {
           setApplied({
@@ -88,7 +92,7 @@ function ApplyStyleToOthers({ itemId, count, disabled }: ApplyStyleToOthersProps
         应用至其他图片
       </button>
       <span className="panel__actions-note" role="status">
-        {receipt || (otherCount === 0 ? '没有其他图片' : '只同步风格化设置')}
+        {receipt || '只同步风格化设置'}
       </span>
     </div>
   )
@@ -111,6 +115,7 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
   const selectedId = useFilmStripStore((s) => s.selectedId)
   const settings = useFilmStripStore((s) => s.settings)
   const storeNotice = useFilmStripStore((s) => s.notice)
+  const previewViewport = usePreviewViewport()
 
   const addFiles = useFilmStripStore((s) => s.addFiles)
   const removeItem = useFilmStripStore((s) => s.removeItem)
@@ -278,8 +283,10 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
             }
           }
         })
-        // 预览长边 1200px；命中区只有中间画幅，两侧露边不响应手势
-        const density = cropPreviewDensity(cropWin)
+        // 预览长边基准 1200px，大屏移动端 / 高 DPR 桌面端按展示尺寸 × DPR 提高；命中区只有中间画幅
+        const aspect = cropWin.width / stripGeometry(template).filmWidth
+        const previewLongEdge = stripCropPreviewMaxEdge(previewViewport, aspect)
+        const density = cropPreviewDensity(cropWin, previewLongEdge)
         return {
           canvas: renderStripWindow(cropWin, density, images, template),
           rects: cropStageRects(cropWin, stripWindowLayout(cropWin, density, template)),
@@ -301,7 +308,7 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
         return build(false)
       }
     },
-    [cropWin, items, template, cropInteracting, reportCropStyleError],
+    [cropWin, items, template, cropInteracting, reportCropStyleError, previewViewport],
   )
 
   // 两种导出的预计尺寸 = 降档序列的首档
@@ -583,15 +590,13 @@ export function FilmStripPage({ onBack, backRef }: FilmStripPageProps) {
                 </div>
                 <label className="square-settings__row">
                   <span className="square-settings__label">胶片边缘仿真</span>
-                  <input
-                    type="checkbox"
-                    className="square-settings__check"
+                  <ToggleSwitch
+                    label="胶片边缘仿真"
                     checked={edgeSimulationOn}
                     onChange={(e) => {
                       settleCropStyleNow()
                       setEdgeSimulationAll(e.target.checked)
                     }}
-                    aria-label="胶片边缘仿真"
                     disabled={busy !== ''}
                   />
                 </label>

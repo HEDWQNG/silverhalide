@@ -164,7 +164,9 @@ console.log(`✓ 入口页截图 entry.png（示例图 ${entrySamples.join(' / '
 await evalJS(`(async () => {
   const input = document.querySelector('.tpl-grid input[type=file]')
   input.click = () => {} // 无头环境拦截文件选择框
-  document.querySelectorAll('.tpl-card')[0].click()
+  ;[...document.querySelectorAll('.tpl-card')]
+    .find((c) => c.querySelector('.tpl-card__name')?.textContent === '135 全孔')
+    .click()
   const c = document.createElement('canvas')
   c.width = 3000; c.height = 2000
   const x = c.getContext('2d')

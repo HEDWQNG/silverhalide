@@ -19,3 +19,5 @@ desktop/out/
 
 # 临时自检/截图目录
 .tmp-*/
+
+.docs/

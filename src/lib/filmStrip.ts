@@ -54,7 +54,8 @@ export interface StripSettings {
 
 export const DEFAULT_STRIP_SETTINGS: StripSettings = {
   retainPct: STRIP_RETAIN_DEFAULT,
-  loop: false,
+  // 首尾相连默认打开：首张的左邻居是尾张、尾张的右邻居是首张（只影响截取图）
+  loop: true,
   perfStyle: 1,
 }
 
@@ -754,14 +755,14 @@ export function paintStripWindow(
 export const STRIP_PREVIEW_FILM_HEIGHT = 260
 /** 长图预览固定片高（CSS px）：手机 180 */
 export const STRIP_PREVIEW_FILM_HEIGHT_MOBILE = 180
-/** 预览位图按屏幕像素比放大，最多 2 倍 */
-export const STRIP_PREVIEW_MAX_DPR = 2
+/** 预览位图按屏幕像素比放大，最多 3 倍（DPR 3 的大屏手机也不发虚） */
+export const STRIP_PREVIEW_MAX_DPR = 3
 /** 截取图预览长边（px）：截取窗口的宽恒为长边 */
 export const CROP_PREVIEW_LONG_EDGE = 1200
 
 /**
  * 长图预览的密度（px/mm）：css 用来排格子与滚动，bitmap 用来画位图
- * （按屏幕像素比放大，最多 2 倍；非法像素比按 1）。
+ * （按屏幕像素比放大，最多 3 倍；非法像素比按 1）。
  */
 export function stripPreviewDensity(
   filmHeightCss: number,
@@ -841,9 +842,10 @@ export function stripPreviewDecodeSize(
   return { width: Math.max(1, Math.round(width * k)), height: Math.max(1, Math.round(height * k)) }
 }
 
-/** 截取图预览密度：预览长边 1200px（截取窗口的宽恒为长边） */
-export function cropPreviewDensity(window: StripWindow): number {
-  return CROP_PREVIEW_LONG_EDGE / window.width
+/** 截取图预览密度：预览长边（默认 1200px；高清档按展示尺寸 × DPR 传入更大值；截取窗口的宽恒为长边） */
+export function cropPreviewDensity(window: StripWindow, longEdge: number = CROP_PREVIEW_LONG_EDGE): number {
+  const edge = Number.isFinite(longEdge) && longEdge > 0 ? longEdge : CROP_PREVIEW_LONG_EDGE
+  return edge / window.width
 }
 
 /**

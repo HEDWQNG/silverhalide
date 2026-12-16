@@ -22,8 +22,8 @@ interface EntryPageProps {
   onResumeStrip: () => void
   /** 切换顶部功能 Tab */
   onSwitchTab: (tab: WorkspaceTab) => void
-  /** 逐张边框模板正在导入一批新图片：对应卡片盖加载遮罩 */
-  batchLoading: boolean
+  /** 正在导入一批新图片的逐张边框模板 id（null 为空闲）：只有对应卡片盖加载遮罩，期间不再接受新的逐张边框导入 */
+  batchLoading: string | null
   /** ColorWalk 导入失败信息 */
   colorWalkError: string
 }

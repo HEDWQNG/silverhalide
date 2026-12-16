@@ -346,6 +346,15 @@ body {
   color: var(--muted);
 }
 
+/* 整行 label 可点击切换滑块开关：文字区域也给出可点 / 禁用光标 */
+.square-settings__row:has(.toggle-switch__input) {
+  cursor: pointer;
+}
+
+.square-settings__row:has(.toggle-switch__input:disabled) {
+  cursor: not-allowed;
+}
+
 .square-settings__label {
   flex: 0 0 auto;
   font-size: 12px;
@@ -363,14 +372,6 @@ body {
   color: var(--text);
   font-variant-numeric: tabular-nums;
   text-align: right;
-}
-
-.square-settings__check {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
 }
 
 /* 相机相框设置区（裁剪面板，仅相机相框模板）：观感同方形滑块区，行距一致 */
@@ -3164,6 +3165,7 @@ body {
 /* ── 齿孔样式 / 横竖视图 两态切换（外观照「本图方向」） ── */
 .two-toggle {
   display: flex;
+  flex: 0 0 auto;
   gap: 4px;
   padding: 2px;
   background: var(--panel);
@@ -3178,6 +3180,7 @@ body {
   background: transparent;
   color: var(--muted);
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -3190,6 +3193,93 @@ body {
 .two-toggle__btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* ── 滑块开关（ToggleSwitch）：轨道 + 圆形滑块 ──
+   input 透明覆盖整条轨道（可点、可聚焦、读屏按 role=switch 读出），
+   轨道与滑块的 checked / hover / focus-visible / disabled 状态全部由 input 的兄弟选择器驱动 */
+.toggle-switch {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 22px;
+  vertical-align: middle;
+}
+
+.toggle-switch__input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.toggle-switch__track {
+  position: absolute;
+  inset: 0;
+  background: #2e2e2e;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease;
+}
+
+/* 圆形滑块：关闭时居左灰白；开启时右移 18px 并转为深色（与两态切换选中项文字同色） */
+.toggle-switch__track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  background: var(--muted);
+  border-radius: 50%;
+  transition:
+    transform 0.18s ease,
+    background-color 0.18s ease;
+}
+
+.toggle-switch__input:not(:checked):not(:disabled):hover + .toggle-switch__track {
+  border-color: var(--muted);
+}
+
+.toggle-switch__input:checked:not(:disabled):hover + .toggle-switch__track {
+  filter: brightness(1.08);
+}
+
+.toggle-switch__input:checked + .toggle-switch__track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.toggle-switch__input:checked + .toggle-switch__track::after {
+  transform: translateX(18px);
+  background: #1a1408;
+}
+
+.toggle-switch__input:focus-visible + .toggle-switch__track {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.toggle-switch__input:disabled {
+  cursor: not-allowed;
+}
+
+.toggle-switch__input:disabled + .toggle-switch__track {
+  opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle-switch__track,
+  .toggle-switch__track::after {
+    transition: none;
+  }
 }
 
 /* ── 风格化设置（编辑页裁剪面板 / 135片条「当前图片」共用） ── */
@@ -3223,19 +3313,36 @@ body {
   user-select: none;
 }
 
-.style-settings__toggle input[type='checkbox'] {
+/* 原生小方框外观只给普通 checkbox；滑块开关（ToggleSwitch）自带尺寸与样式 */
+.style-settings__toggle input[type='checkbox']:not(.toggle-switch__input) {
   width: 16px;
   height: 16px;
   accent-color: var(--accent);
   cursor: pointer;
 }
 
+/* 行内控件放不下时整段换行而不是溢出（光晕类型的两态切换在窄屏下会折到标签下一行） */
 .style-settings__row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   font-size: 12px;
   color: var(--muted);
+}
+
+/* 窄屏下两态切换独占一行仍放不下：允许收缩并在内部折成两行，不溢出面板 */
+.style-settings__row .two-toggle {
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+/* ≤370px 手机（如 360px 安卓）：收窄按钮左右内边距让「CineStill 800T / PHOENIXⅡ 200」尽量保持一行 */
+@media (max-width: 370px) {
+  .style-settings__row .two-toggle__btn {
+    padding: 9px 10px;
+  }
 }
 
 .style-settings__row input[type='range'] {

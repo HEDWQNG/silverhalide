@@ -15,10 +15,11 @@ import { canvasToBlob, loadRenderAssets, renderFramedAsync } from './render'
 import { defaultStyleSettingsForTemplate, styleSeedFromId } from './filmStyle'
 import { saveOutput, tryShareBatchOnIosWeb, type SaveTarget } from './save'
 import { isIosWeb, isNativeApp } from './platform'
+import { PREVIEW_BASE_LONG_EDGE } from './previewQuality'
 import type { ImageItem } from '../store/useStore'
 
-/** 预览渲染长边（预览独立于导出比例） */
-export const PREVIEW_MAX_EDGE = 1200
+/** 旧版预览长边基准；实际内联预览按展示尺寸 × DPR 估算（见 lib/previewQuality） */
+export const PREVIEW_MAX_EDGE = PREVIEW_BASE_LONG_EDGE
 /** 导出比例：固定 1，按裁剪区原始像素导出（不再提供缩放滑块） */
 export const EXPORT_SCALE = 1
 /** 逐张下载之间的间隔：给浏览器逐个处理下载的时间，降低被合并/丢弃的概率 */

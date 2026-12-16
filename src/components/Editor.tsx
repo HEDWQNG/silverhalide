@@ -11,8 +11,8 @@ import {
   withStyleSettings,
 } from '../templates/geometry'
 import { cameraStyle, effectiveCameraSettings, type CameraStyle } from '../lib/cameraSettings'
-import { PREVIEW_MAX_EDGE } from '../lib/export'
 import { defaultStyleSettingsForTemplate, styleSeedFromId, styleSettingsEqual } from '../lib/filmStyle'
+import { framedPreviewMaxEdge, usePreviewViewport } from '../lib/previewQuality'
 import type { StyleSettings } from '../templates/types'
 import {
   useSelectedItem,
@@ -115,12 +115,14 @@ function ApplyToOthers({ itemId, templateId }: ApplyToOthersProps) {
   const receipt =
     applied?.templateId === templateId && settingsUnchanged ? `已套用到其他 ${applied.count} 张图片` : ''
 
+  // 没有其他图片时整行隐藏（无可套用对象，不再以禁用按钮占位）
+  if (otherCount === 0) return null
+
   return (
     <div className="panel__actions">
       <button
         type="button"
         className="btn btn--small"
-        disabled={otherCount === 0}
         title="把当前图片的边框与滑块参数应用到其他全部图片，不改各图朝向；相机相框只同步机型与版式设置，相机名与拍摄参数保留各图自身"
         onClick={() =>
           setApplied({
@@ -136,7 +138,7 @@ function ApplyToOthers({ itemId, templateId }: ApplyToOthersProps) {
         应用至其他图片
       </button>
       <span className="panel__actions-note" role="status">
-        {receipt || (otherCount === 0 ? '没有其他图片' : '同步边框与参数设置，不改各图朝向')}
+        {receipt || '同步边框与参数设置，不改各图朝向'}
       </span>
     </div>
   )
@@ -209,6 +211,9 @@ export function CropPanel() {
 export function PreviewPanel() {
   const item = useSelectedItem()
   const template = useOrientedTemplate()
+  const previewViewport = usePreviewViewport()
+  // 按展示尺寸 × DPR 估算预览长边：大屏移动端 / 高 DPR 桌面端比基准 1200 更清晰
+  const previewMaxEdge = framedPreviewMaxEdge(previewViewport)
   const [fullscreen, setFullscreen] = useState(false)
   // 预览渲染错误（如相机素材加载失败）：由 FramedCanvas 回传，重渲染成功或切换图片时清空
   const [renderError, setRenderError] = useState('')
@@ -262,7 +267,7 @@ export function PreviewPanel() {
           <FramedCanvas
             item={item}
             template={template}
-            maxEdge={PREVIEW_MAX_EDGE}
+            maxEdge={previewMaxEdge}
             className="preview-canvas"
             onError={setRenderError}
           />

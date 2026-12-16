@@ -78,6 +78,7 @@ export const XPAN_65_24: FilmTemplate = {
  * （左右各 1mm 黑边、上下 1.0mm 黑带，四边等厚；孔→画面留黑 ≈0.41mm），每帧 8 孔，无边字。
  * 齿孔外裁样式（参考 ex2.jpg）：孔排外移 2.2mm 被画布裁切，仅露内侧 0.59mm。
  * 整框高为风格化比例（以 ex2 裁切扫描校准为基准，按用户要求黑带 1.0mm 等于侧黑边），非物理 35mm 片高。
+ * 齿孔默认样式2（perf.style=2，圆角竖长孔）：这里仍是 KS-1866 基础几何，孔形由 withPerfSettings 按模板默认样式物化。
  */
 export const FILM_135_NORMAL: FilmTemplate = {
   id: 'film-135-normal',
@@ -85,7 +86,7 @@ export const FILM_135_NORMAL: FilmTemplate = {
   shortName: '135 黑边',
   frame: { w: 38, h: 26 },
   imageArea: { w: 36, h: 24 },
-  perf: { ...KS_1866, count: 8, edgeCut: 2.2 },
+  perf: { ...KS_1866, count: 8, edgeCut: 2.2, style: 2 },
   holeFill: '#ffffff',
   baseFill: '#000',
   orientation: 'landscape',
@@ -96,6 +97,7 @@ export const FILM_135_NORMAL: FilmTemplate = {
  * 齿孔外裁样式同 135 黑边（参考 ex2.jpg）：孔排外移 2.2mm，仅露内侧 0.59mm，孔→画面留黑 ≈0.41mm。
  * 孔排总长 (14-1)×4.75+1.98 = 63.73mm < 67mm，居中后端孔完整，端留黑 1.635mm（< 孔宽 1.98mm）；
  * 纵向时孔排沿 67mm 轴，上下端留黑同样 1.635mm。
+ * 齿孔默认样式2（perf.style=2，圆角竖长孔）：这里仍是 KS-1866 基础几何，孔形由 withPerfSettings 按模板默认样式物化。
  */
 export const XPAN_NORMAL: FilmTemplate = {
   id: 'xpan-normal',
@@ -103,7 +105,7 @@ export const XPAN_NORMAL: FilmTemplate = {
   shortName: 'XPan 黑边',
   frame: { w: 67, h: 26 },
   imageArea: { w: 65, h: 24 },
-  perf: { ...KS_1866, count: 14, edgeCut: 2.2 },
+  perf: { ...KS_1866, count: 14, edgeCut: 2.2, style: 2 },
   holeFill: '#ffffff',
   baseFill: '#000',
   orientation: 'landscape',
@@ -219,11 +221,12 @@ export const TEMPLATES: FilmTemplate[] = [
 /**
  * 入口画廊展示的全部模板：8 种逐张边框 + 胶片条（135胶片条，独立编辑页，
  * 排在「XPan 黑边」之后）+ ColorWalk 海报。胶片条与 ColorWalk 只在画廊登记，不进 TEMPLATES。
+ * 画廊顺位与编辑页「本图边框」下拉（TEMPLATES）相互独立：这里「135 全孔」排第三。
  */
 export const GALLERY_TEMPLATES: FilmTemplate[] = [
-  FILM_135,
   XPAN,
   XPAN_65_24,
+  FILM_135,
   FILM_135_NORMAL,
   XPAN_NORMAL,
   FILM_135_STRIP,

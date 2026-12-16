@@ -30,6 +30,8 @@ export interface PerfSpec {
    * 齿孔边缘柔化度（0..100，默认 50）：控制物理冲孔边缘羽化过渡与扫描背光微漫射光晕强度。
    */
   softness?: number
+  /** 默认齿孔样式；缺省 = 1（现有孔形），2 = 圆角竖长孔（135 黑边 / XPan 黑边默认 2） */
+  style?: PerfStyleId
   /** 有值 = 圆角矩形孔（齿孔样式2）；缺省 = 现有 KS-1866 弧边孔形（样式1） */
   shape?: 'rounded'
   /** 圆角半径（mm，仅 shape='rounded' 时生效）；尺寸已按模板孔距比例物化 */
@@ -39,16 +41,21 @@ export interface PerfSpec {
 /** 齿孔样式：1 = 现有孔形，2 = 圆角竖长孔；两种样式的孔色一致（纯白） */
 export type PerfStyleId = 1 | 2
 
+/** 胶片光晕类型：cinestill-800t = CineStill 800T（红色光晕，现有）；phoenix-200 = PHOENIXⅡ 200（黄色光晕） */
+export type HalationType = 'cinestill-800t' | 'phoenix-200'
+
 /**
- * 风格化设置（每张图一份）：HDF 高光、红晕、胶片颗粒三个独立开关，加一个胶片边缘仿真开关。
+ * 风格化设置（每张图一份）：HDF 高光柔化、胶片光晕、胶片颗粒三个独立开关，加一个胶片边缘仿真开关。
  * 135片条与 135 / XPan 黑边默认打开边缘仿真，其余开关默认全关；数值字段即使在关闭时也保留数值（0..100）。
  */
 export interface StyleSettings {
   hdf: boolean
-  /** HDF 高光强度 0..100，默认 40 */
+  /** HDF 高光柔化强度 0..100，默认 40 */
   hdfAmount: number
   halation: boolean
-  /** 红晕强度 0..100，默认 55 */
+  /** 胶片光晕类型；默认 'cinestill-800t'（CineStill 800T 红色光晕） */
+  halationType: HalationType
+  /** 胶片光晕强度 0..100，默认 55 */
   halationAmount: number
   grain: boolean
   /** 胶片颗粒粗细 0..100，默认 30 */

@@ -5,13 +5,14 @@ import type {
   FilmTemplate,
   Orientation,
   OrientationMode,
+  PerfSpec,
   PerfStyleId,
   Rect,
   SquareSpec,
   StyleSettings,
 } from './types'
 import { CAMERA_BLUR_MAX, cameraParamSegments, getCameraModel } from './cameras'
-import { PERF_STYLES, PERF_STYLE_PITCH } from './presets'
+import { PERF_SOFTNESS_DEFAULT, PERF_STYLES, PERF_STYLE_PITCH } from './presets'
 
 /** 模板整框导出比例（宽/高） */
 export function templateRatio(t: FilmTemplate): number {
@@ -253,35 +254,54 @@ export interface PerfMaterialSettings {
   style?: PerfStyleId
 }
 
+/** 柔化度有变化时随样式一并写入的覆盖值 */
+type SoftnessPatch = { softness: number } | {}
+
+/** 重新物化任一齿孔样式前的 perf 副本：去掉圆角孔字段（shape / radius），孔宽高由调用方按样式规格重写 */
+function basePerf(perf: PerfSpec): PerfSpec {
+  const next = { ...perf }
+  delete next.shape
+  delete next.radius
+  return next
+}
+
 /**
- * 把每图齿孔设置物化进 perf 规格（含齿孔的胶片模板生效；方形模板/缺省设置恒等返回）。
- * - 样式1 或不传样式：与今天完全相同的路径（只在柔化度有变化时改写 softness，不动孔形/孔色）。
- * - 样式2：孔宽高 / 圆角 / 孔形 / 孔色按 PERF_STYLES[2] 写入；宽高按「该模板孔距 ÷ 4.75」缩放，
- *   模板方向为纵向时宽高对调（孔变成横向长条，排在左右两侧）；孔距/边距/孔数/外裁不变。
+ * 把每图齿孔设置物化进 perf 规格（含齿孔的胶片模板生效；方形模板恒等返回）。
+ * 有效样式 = settings.style ?? 模板默认样式（perf.style，缺省 1）。
+ * - 默认样式1 的模板选样式1（或不传设置）：与原来完全相同的路径——只在柔化度有变化时改写 softness，
+ *   不动孔形/孔色，否则恒等返回原对象。
+ * - 样式2（含默认样式2 的模板不传设置，如 135 黑边 / XPan 黑边）：孔宽高 / 圆角 / 孔形 / 孔色按 PERF_STYLES[2] 写入；
+ *   宽高与圆角按「该模板孔距 ÷ 4.75」缩放，模板方向为纵向时宽高对调（孔变成横向长条，排在左右两侧）；
+ *   孔距/边距/孔数/外裁不变。
+ * - 默认样式2 的模板显式选样式1：还原 PERF_STYLES[1] 几何——去掉 shape/radius，宽高按同一比例缩放（纵向对调），
+ *   走原 KS-1866 弧边路径。
+ * 物化结果都写回 style，UI 可直接从模板读取当前有效样式；柔化度有变化时两条物化路径都会一并写入。
  */
 export function withPerfSettings(
   t: FilmTemplate,
   settings?: PerfMaterialSettings,
 ): FilmTemplate {
-  if (!t.perf || !settings) return t
-  const baseSoftness = t.perf.softness ?? 50
-  const softnessChanged = settings.softness !== undefined && settings.softness !== baseSoftness
-  if (settings.style !== 2) {
-    if (!softnessChanged) return t
-    return { ...t, perf: { ...t.perf, softness: settings.softness } }
+  if (!t.perf) return t
+  // 运行时非法样式按样式1处理（与旧实现「非2即1」的容错一致）
+  const requestedStyle = settings?.style ?? t.perf.style ?? 1
+  const style: PerfStyleId = requestedStyle === 2 ? 2 : 1
+  const softness = settings?.softness
+  const softnessChanged = softness !== undefined && softness !== (t.perf.softness ?? PERF_SOFTNESS_DEFAULT)
+  const softnessPatch: SoftnessPatch = softnessChanged ? { softness } : {}
+  if (style === 1 && (t.perf.style ?? 1) === 1) {
+    return softnessChanged ? { ...t, perf: { ...t.perf, ...softnessPatch } } : t
   }
-  const spec = PERF_STYLES[2]
-  const k = t.perf.pitch / PERF_STYLE_PITCH
+  const spec = PERF_STYLES[style]
+  const base = basePerf(t.perf)
+  const k = base.pitch / PERF_STYLE_PITCH
   const swap = t.orientation === 'portrait'
-  const w = (swap ? spec.h : spec.w) * k
-  const h = (swap ? spec.w : spec.h) * k
-  const perf = {
-    ...t.perf,
-    ...(softnessChanged ? { softness: settings.softness } : {}),
-    shape: 'rounded' as const,
-    radius: (spec.radius ?? 0) * k,
-    w,
-    h,
+  const perf: PerfSpec = {
+    ...base,
+    ...softnessPatch,
+    style,
+    w: (swap ? spec.h : spec.w) * k,
+    h: (swap ? spec.w : spec.h) * k,
+    ...(spec.radius !== undefined ? { shape: 'rounded' as const, radius: spec.radius * k } : {}),
   }
   return { ...t, perf, holeFill: spec.fill }
 }

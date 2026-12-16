@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { decodeSize } from '../lib/image'
 import { readPhotoExif, type PhotoExif } from '../lib/exif'
 import type { CameraSettings } from '../templates/types'
+import { getTemplate } from '../templates/presets'
+import { withPerfSettings } from '../templates/geometry'
 import { currentDefaults, useStore, type ImageItem } from './useStore'
 import { EDGE_SIMULATION_STYLE } from '../lib/filmStyle'
 
@@ -675,6 +677,50 @@ describe('setItemPerfSettings 齿孔边缘柔化度滑块与同步', () => {
     state().setItemTemplate('a', 'square-line')
     state().applyTemplateToOthers('a')
     expect(state().items[1].perfSettings).toBeUndefined()
+  })
+
+  it('默认样式2 的黑边模板（135 黑边 / XPan 黑边）：只改柔化度不写 style（物化时回落模板默认的样式2）；显式选样式 1 / 2 正常写入，之后改柔化度保留样式', () => {
+    for (const templateId of ['film-135-normal', 'xpan-normal']) {
+      useStore.setState({ items: [makeItem('a', 4000, 3000, 'auto', undefined, templateId)] })
+      state().setItemPerfSettings('a', { softness: 80 })
+      expect(state().items[0].perfSettings).toEqual({ softness: 80 })
+      const soft = withPerfSettings(getTemplate(templateId), state().items[0].perfSettings)
+      expect(soft.perf!.softness).toBe(80)
+      expect(soft.perf!.style).toBe(2)
+      expect(soft.perf!.shape).toBe('rounded')
+
+      state().setItemPerfSettings('a', { style: 1 })
+      expect(state().items[0].perfSettings).toEqual({ softness: 80, style: 1 })
+      const style1 = withPerfSettings(getTemplate(templateId), state().items[0].perfSettings)
+      expect(style1.perf!.style).toBe(1)
+      expect(style1.perf!.shape).toBeUndefined()
+      expect(style1.perf!.radius).toBeUndefined()
+      expect(style1.perf!.w).toBeCloseTo(1.98, 10)
+
+      state().setItemPerfSettings('a', { softness: 30 })
+      expect(state().items[0].perfSettings).toEqual({ softness: 30, style: 1 })
+
+      state().setItemPerfSettings('a', { style: 2 })
+      expect(state().items[0].perfSettings).toEqual({ softness: 30, style: 2 })
+      expect(withPerfSettings(getTemplate(templateId), state().items[0].perfSettings).perf!.shape).toBe('rounded')
+    }
+  })
+
+  it('切换边框时 perfSettings 原样保留：未显式选样式的图换到 135 黑边回落模板默认的样式2，显式选过样式1 的仍为样式1', () => {
+    useStore.setState({
+      items: [
+        { ...makeItem('a', 4000, 3000), perfSettings: { softness: 75 } },
+        { ...makeItem('b', 4000, 3000), perfSettings: { softness: 75, style: 1 } },
+      ],
+    })
+    state().setItemTemplate('a', 'film-135-normal')
+    state().setItemTemplate('b', 'film-135-normal')
+    const [a, b] = state().items
+    expect(a.templateId).toBe('film-135-normal')
+    expect(a.perfSettings).toEqual({ softness: 75 })
+    expect(withPerfSettings(getTemplate('film-135-normal'), a.perfSettings).perf!.style).toBe(2)
+    expect(b.perfSettings).toEqual({ softness: 75, style: 1 })
+    expect(withPerfSettings(getTemplate('film-135-normal'), b.perfSettings).perf!.style).toBe(1)
   })
 })
 
